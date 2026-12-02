@@ -1,0 +1,127 @@
+# 飞书告警 AI 智能诊断机器人（支持多群多分支代码定位）
+
+基于 Golang 开发的飞书告警智能诊断机器人服务。将机器人加入多个飞书告警群后，当群内产生告警消息（第三方告警机器人推送或人工 `@机器人`）时，机器人会按**群 `chat_id`** 自动路由到该群绑定的 **Git 仓库与代码分支**，结合 AI Tool Calling 主动查阅对应分支源码与近期提交，最后以**飞书彩色交互式卡片**将根因定位、相关代码行、排查步骤与修复建议回复到群里。
+
+---
+
+## 核心特性
+
+- **零公网依赖（飞书长连接模式）**：基于官方 SDK `oapi-sdk-go/v3` 的 WebSocket 长连接接收事件，内网/本地直接运行，无需公网域名与 HTTPS 证书。
+- **多群多分支独立路由**：通过 `groups.<chat_id>` 为不同告警群绑定不同的 `git_branch`（及可选独立仓库、环境名、服务名、触发模式与专属提示词）。
+- **无 `checkout` 并发安全代码检索**：直接通过只读 Git 对象命令（`git grep <ref>`、`git show <ref>:<path>`、`git ls-tree`、`git log`）读取指定分支，多个群同时并发分析不同分支零冲突。
+- **AI Tool Calling 代码级定位 + 自动降级**：
+  - 兼容所有 OpenAI 协议大模型（DeepSeek、通义千问、豆包、OpenAI、Ollama 等）。
+  - 自动从告警堆栈预提取代码片段与分支最近提交，并赋予大模型 4 个只读代码工具（`search_code` / `read_file` / `list_files` / `recent_commits`）。
+  - 若所用模型不支持 Tool Calling，自动降级为预提取代码上下文单轮分析。
+- **多格式告警兼容与优雅交互**：支持解析飞书 `text`、`post`（富文本）、`interactive`（监控告警卡片）消息；回复采用「先发分析中占位卡片 → 诊断完成后原地 `Patch` 更新卡片」策略。
+- **双层防刷屏与内置运维指令**：`MessageID` 幂等去重 + `(ChatID + GitBranch + 告警指纹)` 滑动窗口防风暴；内置 `@机器人 /info` 秒查当前群 `chat_id` 与绑定分支。
+
+---
+
+## 一、飞书开放平台配置指南
+
+1. 登录 [飞书开放平台](https://open.feishu.cn/app)，点击 **创建企业自建应用**。
+2. 在左侧菜单 **添加应用能力** 中启用 **机器人**。
+3. 在 **凭证与基础信息** 中记录 `App ID` 和 `App Secret`。
+4. 在 **权限管理** 中搜索并开通以下权限：
+   - `im:message`（获取与发送单聊、群组消息）
+   - `im:message.p2p_msg:readonly`（**单聊必需**：读取用户发给机器人的单聊消息）
+   - `im:message.group_msg`（**群自动监听必需**：获取群组中所有消息，用于自动监听第三方告警机器人发出的告警）
+   - `im:message.group_at_msg:readonly`（接收群聊中 `@机器人` 消息事件）
+   - `im:message:send_as_bot`（以应用身份发消息）
+   - `im:message:update`（更新已发送的交互式卡片）
+5. 在 **事件与回调 → 事件配置** 中：
+   - 订阅方式选择 **使用长连接接收事件**（需先启动本服务保持长连接在线，或在保存时先用最小配置启动一次服务）。
+   - 添加事件：**接收消息 v2.0**（`im.message.receive_v1`）。
+6. 在 **版本管理与发布** 中创建版本并发布上线。
+7. 打开各个需要监控的飞书告警群 → 群设置 → 群机器人 → 添加机器人 → 搜索并添加你刚创建的自建应用机器人。
+
+---
+
+## 二、快速获取各群 `chat_id` 并配置不同 Git 分支
+
+1. 复制示例配置文件：
+   ```powershell
+   copy configs\config.example.yaml config.yaml
+   ```
+2. 在 `config.yaml` 中先填入 `feishu.app_id`、`feishu.app_secret` 以及 `ai` 和 `git` 的默认参数，启动服务：
+   ```powershell
+   go run ./cmd/bot -config config.yaml
+   ```
+3. 分别在你的每个飞书告警群里发送：
+   ```text
+   @你的机器人 /info
+   ```
+   机器人会立即回复该群的 **`chat_id`**（形如 `oc_xxxxxxxxxxxxxxxx`）以及当前路由状态。
+4. 将拿到的各个群 `chat_id` 写入 `config.yaml` 的 `groups` 节点，为每个群指定各自用于定位问题的 `git_branch`：
+   ```yaml
+   groups:
+     "oc_prod_group_id":
+       name: "生产核心告警群"
+       environment: "prod"
+       service: "order-service"
+       git_branch: "main"
+
+     "oc_release_group_id":
+       name: "V2.3 灰度发布群"
+       environment: "staging"
+       service: "order-service"
+       git_branch: "release/v2.3"
+   ```
+5. 重启服务后，再次在各群发送 `@你的机器人 /info`，确认卡片上显示的分支与最新 Commit 短哈希正确无误即可投入使用！
+
+### 内置斜杠命令（群聊需 `@机器人`，单聊直接发送）
+
+| 命令 | 说明 |
+| --- | --- |
+| `/help` | 显示当前可用的全部命令与使用方式 |
+| `/info`（或 `/chatid`） | 查看当前会话的 `chat_id`、路由状态、绑定的 Git 仓库、分支及最新提交 |
+| `/branch <分支名称>` | 运行时动态切换当前群/当前单聊用于代码定位分析的 Git 分支（会自动校验分支是否存在；重启后恢复 `config.yaml` 默认配置） |
+
+---
+
+## 三、环境变量覆盖（推荐生产使用）
+
+为避免密钥写入配置文件，以下环境变量会自动覆盖 `config.yaml` 中对应字段：
+
+| 环境变量 | 对应配置项 | 说明 |
+| --- | --- | --- |
+| `FEISHU_APP_ID` | `feishu.app_id` | 飞书应用 App ID |
+| `FEISHU_APP_SECRET` | `feishu.app_secret` | 飞书应用 App Secret |
+| `FEISHU_BOT_OPEN_ID` | `feishu.bot_open_id` | 可选，留空自动获取 |
+| `AI_BASE_URL` | `ai.base_url` | OpenAI 兼容接口地址 |
+| `AI_API_KEY` | `ai.api_key` | 大模型 API Key |
+| `AI_MODEL` | `ai.model` | 模型名称 |
+| `GIT_AUTH_TOKEN` | `git.auth_token` | 私有 Git 仓库 HTTPS Token |
+| `GIT_AUTH_USERNAME` | `git.auth_username` | 默认 `oauth2`（GitHub 可设 `x-access-token`） |
+| `GIT_DEFAULT_REPO_URL` | `git.default_repo_url` | 默认 Git 仓库 URL |
+| `GIT_DEFAULT_LOCAL_PATH` | `git.default_local_path` | 默认本地 Git 仓库路径 |
+| `GIT_DEFAULT_BRANCH` | `git.default_branch` | 默认 Git 分支 |
+| `LOG_LEVEL` | `log.level` | `debug` / `info` / `warn` / `error` |
+
+---
+
+## 四、本地开发与 Docker 部署
+
+### 运行单元测试与编译
+```powershell
+go test -v -race ./...
+go vet ./...
+go build -o bin/feishu-alert-bot.exe ./cmd/bot
+```
+
+### Docker 部署
+```bash
+docker build -t feishu-alert-bot:latest .
+
+docker run -d --name feishu-alert-bot \
+  -p 8080:8080 \
+  -v $(pwd)/config.yaml:/app/config.yaml:ro \
+  -v $(pwd)/data/repos:/app/data/repos \
+  -e FEISHU_APP_SECRET="your_secret" \
+  -e AI_API_KEY="your_api_key" \
+  -e GIT_AUTH_TOKEN="your_git_token" \
+  feishu-alert-bot:latest
+```
+
+健康检查接口：`GET http://127.0.0.1:8080/healthz`

@@ -1,0 +1,15 @@
+# 隐藏的文件
+.*
+!.gitignore
+
+# 本地配置文件（可能包含飞书/AI/Git 敏感密钥）
+config.yaml
+*.local.yaml
+
+# 构建产物与仓库缓存目录
+bin/
+data/
+*.exe
+*.test
+*.out
+coverage.txt

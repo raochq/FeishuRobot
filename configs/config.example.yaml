@@ -1,0 +1,118 @@
+# 飞书告警 AI 诊断机器人示例配置
+# 敏感密钥（app_secret / api_key / auth_token）推荐通过环境变量注入，避免明文提交到代码仓库
+
+feishu:
+  app_id: "cli_xxxxxxxxxxxxxxxx"        # 也支持环境变量 FEISHU_APP_ID
+  app_secret: "xxxxxxxxxxxxxxxxxxxxxx"  # 也支持环境变量 FEISHU_APP_SECRET
+  bot_open_id: ""                       # 可留空，启动时会自动通过飞书 API 获取本机器人 open_id
+  reply_in_thread: false                # true=在话题中回复；false=直接引用原告警消息回复
+  send_analyzing_card: true             # 是否先回复“正在分析中”占位卡片，分析完成后原地更新
+
+ai:
+  # OpenAI 兼容接口地址，常见配置示例：
+  # - DeepSeek:    https://api.deepseek.com/v1
+  # - 通义千问:     https://dashscope.aliyuncs.com/compatible-mode/v1
+  # - 豆包(火山):   https://ark.cn-beijing.volces.com/api/v3
+  # - OpenAI:      https://api.openai.com/v1
+  # - 本地 Ollama:  http://127.0.0.1:11434/v1
+  base_url: "https://api.deepseek.com/v1" # 也支持环境变量 AI_BASE_URL
+  api_key: "sk-xxxxxxxxxxxxxxxx"          # 也支持环境变量 AI_API_KEY
+  model: "deepseek-chat"                  # 也支持环境变量 AI_MODEL
+  timeout: 60s
+  max_retries: 2
+  temperature: 0.2
+  max_tokens: 2048
+  max_input_chars: 12000
+  enable_tools: true                      # 启用 AI Tool Calling 主动检索对应分支代码（不支持的模型会自动降级）
+  max_tool_rounds: 5                      # 单次告警最多允许 AI 连续调用代码检索工具的轮数
+  system_prompt: ""                       # 留空则使用内置的专业 SRE + 代码定位提示词
+
+git:
+  work_dir: "./data/repos"                # 远端仓库本地 bare 缓存目录
+  default_repo_url: "https://gitlab.example.com/team/backend.git" # 也支持 GIT_DEFAULT_REPO_URL
+  default_local_path: ""                  # 若本机已有代码仓库，填本地路径（优先于 repo_url），也支持 GIT_DEFAULT_LOCAL_PATH
+  default_branch: "main"                  # 默认分支，也支持 GIT_DEFAULT_BRANCH
+  auth_token: ""                          # 私有仓库 HTTP Token，推荐通过环境变量 GIT_AUTH_TOKEN 注入
+  auth_username: "oauth2"                 # GitLab 通常为 oauth2，GitHub 通常为 x-access-token
+  auto_fetch: true                        # 每次分析前按 fetch_interval 防抖拉取远端最新分支引用
+  fetch_interval: 60s                     # 同一仓库最小拉取间隔
+  command_timeout: 15s                    # 单次 git 命令执行超时
+
+# 未在下方 groups 中显式列出的群的默认策略
+default_group:
+  allow_unconfigured: false               # false=未配置群仅响应 "@机器人 /info" 提示配置，防止用错分支分析
+  trigger_mode: "auto"                    # auto=@机器人或命中告警关键词触发；mention_only=仅@机器人触发
+  name: "默认告警群"
+  environment: ""
+  service: ""
+  extra_prompt: ""
+
+# 多告警群路由配置：按飞书群 chat_id 映射不同 Git 分支与参数
+# 提示：将机器人拉进群后，在群里发送 "@机器人 /info" 即可直接拿到该群的 chat_id
+groups:
+  "oc_example_prod_group_id":
+    name: "生产核心告警群"
+    environment: "prod"
+    service: "order-service"
+    git_branch: "main"                    # 生产群使用 main 分支定位代码
+    # git_repo_url: ""                    # 可选：若该群对应独立仓库，在此覆盖
+    # git_local_path: ""                  # 可选：若使用独立本地仓库路径，在此覆盖
+    # trigger_mode: "auto"                # 可选：覆盖全局触发模式
+    extra_prompt: "当前为生产核心集群，请重点关注高并发锁竞争、数据库连接池耗尽及下游超时。"
+
+  "oc_example_release_group_id":
+    name: "V2.3 发布灰度告警群"
+    environment: "staging"
+    service: "order-service"
+    git_branch: "release/v2.3"            # 灰度发布群使用 release/v2.3 分支定位代码
+    extra_prompt: "该环境正在灰度新支付链路，请优先结合近期提交排查本次发布变更引入的问题。"
+
+  "oc_example_dev_group_id":
+    name: "研发测试告警群"
+    environment: "dev"
+    service: "order-service"
+    git_branch: "develop"                 # 测试群使用 develop 分支定位代码
+    trigger_mode: "mention_only"          # 测试群仅在 @机器人 时分析，避免频繁刷屏
+
+filter:
+  allow_p2p: true                         # 是否允许单聊机器人进行告警排查
+  min_auto_text_length: 10                # auto 模式下，非 @ 消息最短字符数（过滤“异常”“报错”等短词闲聊）
+  alert_keywords:
+    - "告警"
+    - "报警"
+    - "异常"
+    - "故障"
+    - "超时"
+    - "宕机"
+    - "失败"
+    - "报错"
+    - "Alert"
+    - "ALERT"
+    - "FIRING"
+    - "CRITICAL"
+    - "ERROR"
+    - "FATAL"
+    - "PANIC"
+    - "Exception"
+    - "P0"
+    - "P1"
+  alert_regexes: []                       # 可选：自定义正则，例如 '(?i)\[firing:\d+\]'
+
+dedup:
+  message_ttl: 10m                        # MessageID 幂等去重窗口（防飞书重试重复触发）
+  alert_window: 5m                        # 同群同分支的相似告警抑制窗口（防告警风暴）
+  bypass_on_mention: true                 # 人工主动 @机器人 时是否绕过告警指纹去重，强制重新分析
+  cleanup_interval: 1m
+
+pipeline:
+  worker_count: 4                         # 并发诊断协程数
+  queue_size: 100                         # 异步队列缓冲容量
+  task_timeout: 120s                      # 单条告警完整诊断链路总超时
+
+health:
+  enabled: true
+  addr: ":8080"                           # GET /healthz 探活端口
+
+log:
+  level: "info"                           # debug / info / warn / error
+  format: "text"                          # text / json
