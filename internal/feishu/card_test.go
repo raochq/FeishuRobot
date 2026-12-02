@@ -74,37 +74,59 @@ func TestBuildGroupInfoCard(t *testing.T) {
 	}
 }
 
-func TestBuildHelpAndBranchSwitchCard(t *testing.T) {
+func TestBuildHelpSetAndSaveCards(t *testing.T) {
 	group := model.GroupContext{ChatID: "oc_prod", Name: "生产群", GitBranch: "main", Configured: true}
 
 	helpRaw, err := BuildHelpCard("group", group)
 	if err != nil {
 		t.Fatalf("BuildHelpCard failed: %v", err)
 	}
-	for _, want := range []string{"/help", "/info", "/branch", "main"} {
+	for _, want := range []string{"/help", "/info", "/set", "/save", "git_branch", "main"} {
 		if !strings.Contains(helpRaw, want) {
 			t.Fatalf("help card missing %q", want)
 		}
 	}
 
 	commit := &model.CommitInfo{ShortSHA: "1a2b3c", Subject: "fix timeout", Author: "bob", Date: "2026-12-02"}
-	okRaw, err := BuildBranchSwitchCard("oc_prod", group, "main", "release/v2.4", commit, "")
-	if err != nil {
-		t.Fatalf("BuildBranchSwitchCard(ok) failed: %v", err)
+	changes := []ConfigChange{
+		{Key: "git_branch", OldValue: "main", NewValue: "release/v2.4"},
+		{Key: "environment", OldValue: "prod", NewValue: "staging"},
 	}
-	for _, want := range []string{"main", "release/v2.4", "1a2b3c", "green"} {
+	okRaw, err := BuildSetConfigCard("oc_prod", group, changes, commit, "")
+	if err != nil {
+		t.Fatalf("BuildSetConfigCard(ok) failed: %v", err)
+	}
+	for _, want := range []string{"git_branch", "release/v2.4", "environment", "staging", "1a2b3c", "green"} {
 		if !strings.Contains(okRaw, want) {
-			t.Fatalf("branch switch ok card missing %q", want)
+			t.Fatalf("set config ok card missing %q", want)
 		}
 	}
 
-	errRaw, err := BuildBranchSwitchCard("oc_prod", group, "main", "", nil, "分支不存在")
+	errRaw, err := BuildSetConfigCard("oc_prod", group, nil, nil, "不支持的配置项")
 	if err != nil {
-		t.Fatalf("BuildBranchSwitchCard(err) failed: %v", err)
+		t.Fatalf("BuildSetConfigCard(err) failed: %v", err)
 	}
-	for _, want := range []string{"分支不存在", "orange", "/branch release/v2.3"} {
+	for _, want := range []string{"不支持的配置项", "orange", "/set git_branch=release/v2.3"} {
 		if !strings.Contains(errRaw, want) {
-			t.Fatalf("branch switch err card missing %q", want)
+			t.Fatalf("set config err card missing %q", want)
 		}
+	}
+
+	saveOK, err := BuildSaveConfigCard("oc_prod", group, "config.yaml", "")
+	if err != nil {
+		t.Fatalf("BuildSaveConfigCard(ok) failed: %v", err)
+	}
+	for _, want := range []string{"oc_prod", "config.yaml", "main", "green"} {
+		if !strings.Contains(saveOK, want) {
+			t.Fatalf("save ok card missing %q", want)
+		}
+	}
+
+	saveErr, err := BuildSaveConfigCard("oc_prod", group, "config.yaml", "当前配置文件无写权限")
+	if err != nil {
+		t.Fatalf("BuildSaveConfigCard(err) failed: %v", err)
+	}
+	if !strings.Contains(saveErr, "无写权限") || !strings.Contains(saveErr, "orange") {
+		t.Fatalf("unexpected save err card: %s", saveErr)
 	}
 }

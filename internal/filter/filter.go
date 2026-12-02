@@ -83,6 +83,23 @@ func (e *Engine) ShouldProcess(msg *model.IncomingMessage, group model.GroupCont
 		return false, "text_too_short"
 	}
 
+	if ok, reason := e.matchAlertContent(text); ok {
+		return true, reason
+	}
+	return false, "not_alert"
+}
+
+// IsAlertText 判断一段文本是否符合告警内容特征（满足最小长度且命中关键词或正则）。
+func (e *Engine) IsAlertText(text string) bool {
+	text = strings.TrimSpace(text)
+	if len([]rune(text)) < e.cfg.MinAutoTextLength {
+		return false
+	}
+	ok, _ := e.matchAlertContent(text)
+	return ok
+}
+
+func (e *Engine) matchAlertContent(text string) (bool, string) {
 	lowerText := strings.ToLower(text)
 	for _, kw := range e.lowerKeywords {
 		if strings.Contains(lowerText, kw) {
@@ -94,5 +111,5 @@ func (e *Engine) ShouldProcess(msg *model.IncomingMessage, group model.GroupCont
 			return true, "regex_matched"
 		}
 	}
-	return false, "not_alert"
+	return false, ""
 }

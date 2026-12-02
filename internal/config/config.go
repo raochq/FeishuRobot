@@ -31,8 +31,9 @@ type Config struct {
 	Health       HealthConfig           `yaml:"health"`
 	Log          LogConfig              `yaml:"log"`
 
-	mu              sync.RWMutex
-	branchOverrides map[string]string
+	mu             sync.RWMutex
+	configPath     string
+	groupOverrides map[string]map[string]string
 }
 
 type FeishuConfig struct {
@@ -190,6 +191,7 @@ func Load(path string) (*Config, error) {
 		if err := yaml.Unmarshal(raw, cfg); err != nil {
 			return nil, fmt.Errorf("parse config yaml: %w", err)
 		}
+		cfg.configPath = path
 	}
 
 	applyEnvOverrides(cfg)
@@ -302,23 +304,66 @@ func validateTriggerMode(field, mode string) error {
 	}
 }
 
-// ResolveGroup 根据 chatID 解析出该群或单聊会话的完整上下文参数（群配置与运行时动态分支覆盖优先，空项继承全局默认）。
+// SupportedGroupConfigKeys 返回 /set 命令支持的全部 GroupConfig 字段键名。
+func SupportedGroupConfigKeys() []string {
+	return []string{
+		"name",
+		"environment",
+		"service",
+		"git_repo_url",
+		"git_local_path",
+		"git_branch",
+		"trigger_mode",
+		"extra_prompt",
+	}
+}
+
+// ValidateGroupUpdates 校验 /set 传入的 GroupConfig 键值是否全部合法。
+func ValidateGroupUpdates(updates map[string]string) error {
+	if len(updates) == 0 {
+		return errors.New("未提供任何需要修改的 key=value 参数")
+	}
+	for k, v := range updates {
+		switch k {
+		case "name", "environment", "service", "git_repo_url", "git_local_path", "extra_prompt":
+			// 任意字符串值（允许空值以清空该字段）
+		case "git_branch":
+			if v != "" && (strings.ContainsAny(v, " \t\r\n") || strings.HasPrefix(v, "-") || strings.Contains(v, "..")) {
+				return fmt.Errorf("git_branch 格式不合法: %q", v)
+			}
+		case "trigger_mode":
+			if v != "" {
+				if err := validateTriggerMode("trigger_mode", v); err != nil {
+					return err
+				}
+			}
+		default:
+			return fmt.Errorf("不支持的配置项 %q，支持的 key：%s", k, strings.Join(SupportedGroupConfigKeys(), ", "))
+		}
+	}
+	return nil
+}
+
+// ResolveGroup 根据 chatID 解析出该群或单聊会话的完整上下文参数（群配置与运行时动态覆盖优先，空项继承全局默认）。
 // 第二个返回值表示该会话是否允许进入告警诊断流程。
 func (c *Config) ResolveGroup(chatID, chatType string) (model.GroupContext, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	overrideBranch := strings.TrimSpace(c.branchOverrides[chatID])
+	overrides := c.groupOverrides[chatID]
+
+	var ctx model.GroupContext
+	var allowed bool
 
 	if g, ok := c.Groups[chatID]; ok {
-		ctx := model.GroupContext{
+		ctx = model.GroupContext{
 			ChatID:       chatID,
 			Name:         firstNonEmpty(g.Name, chatID),
 			Environment:  firstNonEmpty(g.Environment, c.DefaultGroup.Environment),
 			Service:      firstNonEmpty(g.Service, c.DefaultGroup.Service),
 			GitRepoURL:   firstNonEmpty(g.GitRepoURL, c.Git.DefaultRepoURL),
 			GitLocalPath: firstNonEmpty(g.GitLocalPath, c.Git.DefaultLocalPath),
-			GitBranch:    firstNonEmpty(overrideBranch, g.GitBranch, c.Git.DefaultBranch),
+			GitBranch:    firstNonEmpty(g.GitBranch, c.Git.DefaultBranch),
 			TriggerMode:  firstNonEmpty(g.TriggerMode, c.DefaultGroup.TriggerMode),
 			ExtraPrompt:  joinPrompts(c.DefaultGroup.ExtraPrompt, g.ExtraPrompt),
 			Configured:   true,
@@ -331,42 +376,106 @@ func (c *Config) ResolveGroup(chatID, chatType string) (model.GroupContext, bool
 		if g.GitLocalPath != "" && g.GitRepoURL == "" {
 			ctx.GitRepoURL = ""
 		}
-		return ctx, true
+		allowed = true
+	} else {
+		// 未显式配置的群或单聊
+		ctx = model.GroupContext{
+			ChatID:       chatID,
+			Name:         firstNonEmpty(c.DefaultGroup.Name, "未配置群"),
+			Environment:  c.DefaultGroup.Environment,
+			Service:      c.DefaultGroup.Service,
+			GitRepoURL:   c.Git.DefaultRepoURL,
+			GitLocalPath: c.Git.DefaultLocalPath,
+			GitBranch:    c.Git.DefaultBranch,
+			TriggerMode:  c.DefaultGroup.TriggerMode,
+			ExtraPrompt:  c.DefaultGroup.ExtraPrompt,
+			Configured:   false,
+		}
+		if chatType == "p2p" && c.Filter.AllowP2P {
+			ctx.Name = "私聊会话"
+			allowed = true
+		} else {
+			allowed = c.DefaultGroup.AllowUnconfigured
+		}
 	}
 
-	// 未显式配置的群或单聊
-	fallback := model.GroupContext{
-		ChatID:       chatID,
-		Name:         firstNonEmpty(c.DefaultGroup.Name, "未配置群"),
-		Environment:  c.DefaultGroup.Environment,
-		Service:      c.DefaultGroup.Service,
-		GitRepoURL:   c.Git.DefaultRepoURL,
-		GitLocalPath: c.Git.DefaultLocalPath,
-		GitBranch:    firstNonEmpty(overrideBranch, c.Git.DefaultBranch),
-		TriggerMode:  c.DefaultGroup.TriggerMode,
-		ExtraPrompt:  c.DefaultGroup.ExtraPrompt,
-		Configured:   false,
+	if len(overrides) > 0 {
+		ctx = c.applyOverridesToContextLocked(ctx, overrides)
 	}
-	if chatType == "p2p" && c.Filter.AllowP2P {
-		fallback.Name = "私聊会话"
-		return fallback, true
-	}
-	return fallback, c.DefaultGroup.AllowUnconfigured
+	return ctx, allowed
 }
 
-// SetChatBranch 在运行时并发安全地切换指定群或单聊会话（chatID）用于定位问题的 Git 分支。
-func (c *Config) SetChatBranch(chatID, branch string) {
-	chatID = strings.TrimSpace(chatID)
-	branch = strings.TrimSpace(branch)
-	if chatID == "" || branch == "" {
-		return
+func (c *Config) applyOverridesToContextLocked(ctx model.GroupContext, overrides map[string]string) model.GroupContext {
+	if v, ok := overrides["name"]; ok {
+		ctx.Name = firstNonEmpty(v, ctx.ChatID)
 	}
+	if v, ok := overrides["environment"]; ok {
+		ctx.Environment = v
+	}
+	if v, ok := overrides["service"]; ok {
+		ctx.Service = v
+	}
+	if v, ok := overrides["git_branch"]; ok {
+		ctx.GitBranch = firstNonEmpty(v, c.Git.DefaultBranch)
+	}
+	if v, ok := overrides["trigger_mode"]; ok {
+		ctx.TriggerMode = firstNonEmpty(v, c.DefaultGroup.TriggerMode)
+	}
+	if v, ok := overrides["extra_prompt"]; ok {
+		ctx.ExtraPrompt = joinPrompts(c.DefaultGroup.ExtraPrompt, v)
+	}
+
+	repoVal, hasRepo := overrides["git_repo_url"]
+	localVal, hasLocal := overrides["git_local_path"]
+	if hasRepo {
+		ctx.GitRepoURL = repoVal
+		if repoVal != "" && !hasLocal {
+			ctx.GitLocalPath = ""
+		}
+	}
+	if hasLocal {
+		ctx.GitLocalPath = localVal
+		if localVal != "" && !hasRepo {
+			ctx.GitRepoURL = ""
+		}
+	}
+	return ctx
+}
+
+// UpdateChatConfig 在运行时并发安全地批量更新指定群或单聊会话（chatID）的 GroupConfig 字段。
+func (c *Config) UpdateChatConfig(chatID string, updates map[string]string) error {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return errors.New("chat_id 不能为空")
+	}
+	if err := ValidateGroupUpdates(updates); err != nil {
+		return err
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.branchOverrides == nil {
-		c.branchOverrides = make(map[string]string)
+	if c.groupOverrides == nil {
+		c.groupOverrides = make(map[string]map[string]string)
 	}
-	c.branchOverrides[chatID] = branch
+	ov := c.groupOverrides[chatID]
+	if ov == nil {
+		ov = make(map[string]string)
+		c.groupOverrides[chatID] = ov
+	}
+
+	_, hasRepo := updates["git_repo_url"]
+	_, hasLocal := updates["git_local_path"]
+	for k, v := range updates {
+		ov[k] = v
+	}
+	// 单独切换远端仓库 URL 时自动清除旧本地路径覆盖，反之亦然
+	if hasRepo && updates["git_repo_url"] != "" && !hasLocal {
+		ov["git_local_path"] = ""
+	}
+	if hasLocal && updates["git_local_path"] != "" && !hasRepo {
+		ov["git_repo_url"] = ""
+	}
+	return nil
 }
 
 // AllGitTargets 返回所有已配置（含默认）且需要使用的仓库与分支组合，用于启动预热检查。

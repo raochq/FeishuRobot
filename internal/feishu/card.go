@@ -142,28 +142,28 @@ func BuildGroupInfoCard(chatID string, group model.GroupContext, allowed bool, c
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("**当前群 Chat ID**：`%s`\n", chatID))
-	b.WriteString(fmt.Sprintf("**路由状态**：%s\n", status))
-	b.WriteString(fmt.Sprintf("**群名称**：%s\n", fallbackText(group.Name, "未命名")))
+	fmt.Fprintf(&b, "**当前群 Chat ID**：`%s`\n", chatID)
+	fmt.Fprintf(&b, "**路由状态**：%s\n", status)
+	fmt.Fprintf(&b, "**群名称**：%s\n", fallbackText(group.Name, "未命名"))
 	if group.Environment != "" {
-		b.WriteString(fmt.Sprintf("**环境**：%s\n", group.Environment))
+		fmt.Fprintf(&b, "**环境**：%s\n", group.Environment)
 	}
 	if group.Service != "" {
-		b.WriteString(fmt.Sprintf("**服务**：%s\n", group.Service))
+		fmt.Fprintf(&b, "**服务**：%s\n", group.Service)
 	}
-	b.WriteString(fmt.Sprintf("**触发模式**：`%s`\n", fallbackText(group.TriggerMode, "auto")))
-	b.WriteString(fmt.Sprintf("**Git 分支**：`%s`\n", fallbackText(group.GitBranch, "未配置")))
+	fmt.Fprintf(&b, "**触发模式**：`%s`\n", fallbackText(group.TriggerMode, "auto"))
+	fmt.Fprintf(&b, "**Git 分支**：`%s`\n", fallbackText(group.GitBranch, "未配置"))
 
 	repoDisplay := group.GitLocalPath
 	if repoDisplay == "" {
 		repoDisplay = group.GitRepoURL
 	}
-	b.WriteString(fmt.Sprintf("**Git 仓库**：`%s`\n", fallbackText(repoDisplay, "未配置（仅纯文本分析）")))
+	fmt.Fprintf(&b, "**Git 仓库**：`%s`\n", fallbackText(repoDisplay, "未配置（仅纯文本分析）"))
 
 	if commit != nil {
-		b.WriteString(fmt.Sprintf("**分支最新提交**：`%s` %s（%s · %s）\n", commit.ShortSHA, commit.Subject, commit.Author, commit.Date))
+		fmt.Fprintf(&b, "**分支最新提交**：`%s` %s（%s · %s）\n", commit.ShortSHA, commit.Subject, commit.Author, commit.Date)
 	} else if gitErr != nil {
-		b.WriteString(fmt.Sprintf("**仓库状态**：⚠️ %s\n", gitErr.Error()))
+		fmt.Fprintf(&b, "**仓库状态**：⚠️ %s\n", gitErr.Error())
 	}
 
 	if !group.Configured {
@@ -183,6 +183,13 @@ func BuildGroupInfoCard(chatID string, group model.GroupContext, allowed bool, c
 	return marshalCard(card)
 }
 
+// ConfigChange 表示通过 /set 命令变更的单个配置项明细。
+type ConfigChange struct {
+	Key      string
+	OldValue string
+	NewValue string
+}
+
 // BuildHelpCard 构建响应 /help 的可用命令帮助卡片。
 func BuildHelpCard(chatType string, group model.GroupContext) (string, error) {
 	prefix := "@机器人 "
@@ -192,13 +199,20 @@ func BuildHelpCard(chatType string, group model.GroupContext) (string, error) {
 
 	var b strings.Builder
 	b.WriteString("支持以下内置命令与交互方式：\n\n")
-	b.WriteString(fmt.Sprintf("1. **`%s/help`** — 显示当前可用的命令与使用说明\n", prefix))
-	b.WriteString(fmt.Sprintf("2. **`%s/info`**（或 `/chatid`）— 查看当前会话的 `chat_id`、绑定的 Git 仓库、分支与最新提交\n", prefix))
-	b.WriteString(fmt.Sprintf("3. **`%s/branch <分支名称>`** — 动态切换当前会话用于代码分析的 Git 分支（例如：`%s/branch release/v2.3`）\n", prefix, prefix))
-	b.WriteString(fmt.Sprintf("4. **告警诊断** — 发送告警消息或 `%s<报错日志/堆栈>`，AI 将结合对应分支源码自动分析根因\n", prefix))
+	fmt.Fprintf(&b, "1. **`%s/help`** — 显示当前可用的命令与使用说明\n", prefix)
+	fmt.Fprintf(&b, "2. **`%s/info`**（或 `/chatid`）— 查看当前会话的 `chat_id`、绑定的 Git 仓库、分支与最新提交\n", prefix)
+	fmt.Fprintf(&b, "3. **`%s/set key1=value1 key2=value2`** — 动态修改当前会话的群配置参数（含空格请用引号包裹）\n", prefix)
+	b.WriteString("   - 支持的 key：`name`、`environment`、`service`、`git_repo_url`、`git_local_path`、`git_branch`、`trigger_mode`、`extra_prompt`\n")
+	fmt.Fprintf(&b, "   - 示例：`%s/set git_branch=release/v2.3 environment=staging trigger_mode=mention_only`\n", prefix)
+	fmt.Fprintf(&b, "4. **`%s/save [自定义名称]`** — 若配置文件有写权限，将当前会话配置保存到 `config.yaml` 的 `groups`（未指定名称时自动获取群名或用户昵称）\n", prefix)
+	if chatType == "p2p" {
+		b.WriteString("5. **告警诊断** — 直接发送报错日志/堆栈，或引用某条消息追问，AI 将结合对应分支源码自动分析根因\n")
+	} else {
+		b.WriteString("5. **告警诊断** — 发送告警消息、引用某条告警并 `@机器人`、或直接发送纯 `@机器人`（自动分析群最近一条消息），AI 将结合对应分支源码自动分析根因\n")
+	}
 
 	if group.GitBranch != "" {
-		b.WriteString(fmt.Sprintf("\n当前分析分支：`%s`", group.GitBranch))
+		fmt.Fprintf(&b, "\n当前分析分支：`%s`", group.GitBranch)
 	} else {
 		b.WriteString("\n当前分析分支：`未配置`")
 	}
@@ -216,19 +230,20 @@ func BuildHelpCard(chatType string, group model.GroupContext) (string, error) {
 	return marshalCard(card)
 }
 
-// BuildBranchSwitchCard 构建响应 /branch 分支切换的结果或错误提示卡片。
-func BuildBranchSwitchCard(chatID string, group model.GroupContext, oldBranch, newBranch string, commit *model.CommitInfo, errMsg string) (string, error) {
+// BuildSetConfigCard 构建响应 /set key=value 修改会话配置的结果或错误提示卡片。
+func BuildSetConfigCard(chatID string, group model.GroupContext, changes []ConfigChange, commit *model.CommitInfo, errMsg string) (string, error) {
 	if errMsg != "" {
 		var b strings.Builder
-		b.WriteString(fmt.Sprintf("**切换失败**：%s\n\n", errMsg))
-		b.WriteString(fmt.Sprintf("**当前生效分支**：`%s`\n", fallbackText(oldBranch, "未配置")))
-		b.WriteString(fmt.Sprintf("**当前会话 Chat ID**：`%s`\n", chatID))
-		b.WriteString("\n用法示例：`/branch release/v2.3`（群聊请 `@机器人 /branch release/v2.3`）")
+		fmt.Fprintf(&b, "**设置失败**：%s\n\n", errMsg)
+		fmt.Fprintf(&b, "**当前生效分支**：`%s`\n", fallbackText(group.GitBranch, "未配置"))
+		fmt.Fprintf(&b, "**当前会话 Chat ID**：`%s`\n", chatID)
+		b.WriteString("\n**支持的 key**：`name`、`environment`、`service`、`git_repo_url`、`git_local_path`、`git_branch`、`trigger_mode`、`extra_prompt`")
+		b.WriteString("\n**用法示例**：`/set git_branch=release/v2.3 service=order-service`")
 
 		card := cardPayload{
 			Config: cardConfig{WideScreenMode: true, UpdateMulti: true},
 			Header: cardHeader{
-				Title:    cardText{Tag: "plain_text", Content: "⚠️ Git 分支切换未生效"},
+				Title:    cardText{Tag: "plain_text", Content: "⚠️ 会话配置修改未生效"},
 				Template: "orange",
 			},
 			Elements: []any{
@@ -239,22 +254,94 @@ func BuildBranchSwitchCard(chatID string, group model.GroupContext, oldBranch, n
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("**会话名称**：%s\n", fallbackText(group.Name, chatID)))
-	b.WriteString(fmt.Sprintf("**分支变更**：`%s` → **`%s`**\n", fallbackText(oldBranch, "未配置"), newBranch))
+	fmt.Fprintf(&b, "**会话名称**：%s\n", fallbackText(group.Name, chatID))
+	if len(changes) > 0 {
+		b.WriteString("**变更明细**：\n")
+		for _, ch := range changes {
+			fmt.Fprintf(&b, "- `%s`: `%s` → **`%s`**\n", ch.Key, fallbackText(ch.OldValue, "空"), fallbackText(ch.NewValue, "空"))
+		}
+	}
 	if commit != nil {
-		b.WriteString(fmt.Sprintf("**最新提交**：`%s` %s（%s · %s）\n", commit.ShortSHA, commit.Subject, commit.Author, commit.Date))
+		fmt.Fprintf(&b, "\n**最新提交**：`%s` %s（%s · %s）\n", commit.ShortSHA, commit.Subject, commit.Author, commit.Date)
 	}
 
 	card := cardPayload{
 		Config: cardConfig{WideScreenMode: true, UpdateMulti: true},
 		Header: cardHeader{
-			Title:    cardText{Tag: "plain_text", Content: "✅ 已切换当前会话的 Git 分支"},
+			Title:    cardText{Tag: "plain_text", Content: "✅ 已更新当前会话配置"},
 			Template: "green",
 		},
 		Elements: []any{
 			markdownElem(strings.TrimSpace(b.String())),
 			hrElem(),
-			noteElem("说明：该切换在当前服务运行期间立即生效；服务重启后将恢复 config.yaml 中的默认配置。"),
+			noteElem("说明：修改在当前服务运行期间立即生效；发送 /save 可持久化写入 config.yaml 的 groups 配置。"),
+		},
+	}
+	return marshalCard(card)
+}
+
+// BuildSaveConfigCard 构建响应 /save 持久化当前会话配置的结果卡片。
+func BuildSaveConfigCard(chatID string, group model.GroupContext, savedPath string, errMsg string) (string, error) {
+	if errMsg != "" {
+		var b strings.Builder
+		fmt.Fprintf(&b, "**保存失败**：%s\n\n", errMsg)
+		if savedPath != "" {
+			fmt.Fprintf(&b, "**目标配置文件**：`%s`\n", savedPath)
+		}
+		fmt.Fprintf(&b, "**当前会话 Chat ID**：`%s`\n", chatID)
+		if group.GitBranch != "" {
+			fmt.Fprintf(&b, "**当前生效分支**：`%s`\n", group.GitBranch)
+		}
+
+		card := cardPayload{
+			Config: cardConfig{WideScreenMode: true, UpdateMulti: true},
+			Header: cardHeader{
+				Title:    cardText{Tag: "plain_text", Content: "⚠️ 保存会话配置失败"},
+				Template: "orange",
+			},
+			Elements: []any{
+				markdownElem(strings.TrimSpace(b.String())),
+			},
+		}
+		return marshalCard(card)
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "**会话 Chat ID**：`%s`\n", chatID)
+	fmt.Fprintf(&b, "**会话名称**：%s\n", fallbackText(group.Name, chatID))
+	fmt.Fprintf(&b, "**Git 分支**：`%s`\n", fallbackText(group.GitBranch, "未配置"))
+	if group.TriggerMode != "" {
+		fmt.Fprintf(&b, "**触发模式**：`%s`\n", group.TriggerMode)
+	}
+	if savedPath != "" {
+		fmt.Fprintf(&b, "**已更新文件**：`%s`\n", savedPath)
+	}
+
+	card := cardPayload{
+		Config: cardConfig{WideScreenMode: true, UpdateMulti: true},
+		Header: cardHeader{
+			Title:    cardText{Tag: "plain_text", Content: "✅ 已保存当前会话配置到配置文件"},
+			Template: "green",
+		},
+		Elements: []any{
+			markdownElem(strings.TrimSpace(b.String())),
+			hrElem(),
+			noteElem("说明：已同步更新 config.yaml 的 groups 节点并即时生效，服务重启后配置仍将保留。"),
+		},
+	}
+	return marshalCard(card)
+}
+
+// BuildNoticeCard 构建一般性的提示卡片（例如纯 @机器人 但找不到可分析的最近消息）。
+func BuildNoticeCard(title, body string) (string, error) {
+	card := cardPayload{
+		Config: cardConfig{WideScreenMode: true, UpdateMulti: true},
+		Header: cardHeader{
+			Title:    cardText{Tag: "plain_text", Content: title},
+			Template: "blue",
+		},
+		Elements: []any{
+			markdownElem(body),
 		},
 	}
 	return marshalCard(card)

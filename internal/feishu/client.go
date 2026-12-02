@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
+	larkcontact "github.com/larksuite/oapi-sdk-go/v3/service/contact/v3"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )
 
@@ -17,15 +19,29 @@ type Messenger interface {
 	PatchCard(ctx context.Context, messageID, cardJSON string) error
 }
 
+// NameResolver 定义获取飞书群名称与单聊用户昵称的可选接口。
+type NameResolver interface {
+	GetChatName(ctx context.Context, chatID string) (string, error)
+	GetUserName(ctx context.Context, openID string) (string, error)
+}
+
+// MessageFetcher 定义拉取单条被引用消息或群最近一条有效消息的可选接口。
+type MessageFetcher interface {
+	GetMessageText(ctx context.Context, messageID string) (string, error)
+	GetLatestGroupMessage(ctx context.Context, chatID, excludeMessageID, botOpenID string) (messageID string, text string, err error)
+}
+
 // Client 封装飞书 OpenAPI 客户端。
 type Client struct {
-	sdk *lark.Client
+	appID string
+	sdk   *lark.Client
 }
 
 // NewClient 初始化飞书 OpenAPI 客户端。
 func NewClient(appID, appSecret string) *Client {
 	return &Client{
-		sdk: lark.NewClient(appID, appSecret),
+		appID: strings.TrimSpace(appID),
+		sdk:   lark.NewClient(appID, appSecret),
 	}
 }
 
@@ -108,4 +124,155 @@ func (c *Client) PatchCard(ctx context.Context, messageID, cardJSON string) erro
 		return fmt.Errorf("feishu patch card api error: code=%d msg=%s req_id=%s", resp.Code, resp.Msg, resp.RequestId())
 	}
 	return nil
+}
+
+// GetChatName 调用 im/v1/chats/:chat_id 获取飞书群名称（需权限 im:chat:readonly）。
+func (c *Client) GetChatName(ctx context.Context, chatID string) (string, error) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return "", fmt.Errorf("chat_id 为空")
+	}
+	req := larkim.NewGetChatReqBuilder().ChatId(chatID).Build()
+	resp, err := c.sdk.Im.Chat.Get(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("feishu get chat info: %w", err)
+	}
+	if !resp.Success() {
+		return "", fmt.Errorf("feishu get chat info api error: code=%d msg=%s req_id=%s", resp.Code, resp.Msg, resp.RequestId())
+	}
+	if resp.Data != nil && resp.Data.Name != nil {
+		return strings.TrimSpace(*resp.Data.Name), nil
+	}
+	return "", nil
+}
+
+// GetUserName 调用 contact/v3/users/:open_id 获取飞书用户姓名/昵称（需权限 contact:user.base:readonly）。
+func (c *Client) GetUserName(ctx context.Context, openID string) (string, error) {
+	openID = strings.TrimSpace(openID)
+	if openID == "" {
+		return "", fmt.Errorf("open_id 为空")
+	}
+	req := larkcontact.NewGetUserReqBuilder().
+		UserId(openID).
+		UserIdType("open_id").
+		Build()
+	resp, err := c.sdk.Contact.User.Get(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("feishu get user info: %w", err)
+	}
+	if !resp.Success() {
+		return "", fmt.Errorf("feishu get user info api error: code=%d msg=%s req_id=%s", resp.Code, resp.Msg, resp.RequestId())
+	}
+	if resp.Data != nil && resp.Data.User != nil {
+		u := resp.Data.User
+		for _, cand := range []*string{u.Name, u.Nickname, u.EnName} {
+			if cand != nil {
+				if v := strings.TrimSpace(*cand); v != "" {
+					return v, nil
+				}
+			}
+		}
+	}
+	return "", nil
+}
+
+// GetMessageText 调用 im/v1/messages/:message_id 获取指定消息的纯文本内容（支持 text/post/interactive 卡片）。
+func (c *Client) GetMessageText(ctx context.Context, messageID string) (string, error) {
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return "", fmt.Errorf("message_id 为空")
+	}
+
+	req := larkim.NewGetMessageReqBuilder().
+		MessageId(messageID).
+		CardMsgContentType("raw_card_content").
+		Build()
+	resp, err := c.sdk.Im.Message.Get(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("feishu get message: %w", err)
+	}
+	if !resp.Success() {
+		return "", fmt.Errorf("feishu get message api error: code=%d msg=%s req_id=%s", resp.Code, resp.Msg, resp.RequestId())
+	}
+	if resp.Data == nil || len(resp.Data.Items) == 0 {
+		return "", fmt.Errorf("未找到消息 %s", messageID)
+	}
+
+	var parts []string
+	for _, item := range resp.Data.Items {
+		if item == nil || item.Body == nil || item.Body.Content == nil {
+			continue
+		}
+		if item.Deleted != nil && *item.Deleted {
+			continue
+		}
+		text := ExtractPlainText(derefStr(item.MsgType), *item.Body.Content, nil)
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n")), nil
+}
+
+// GetLatestGroupMessage 调用 im/v1/messages 拉取指定群最近一条非本机器人发送的有效文本消息（用于服务重启后内存无缓存兜底）。
+func (c *Client) GetLatestGroupMessage(ctx context.Context, chatID, excludeMessageID, botOpenID string) (string, string, error) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return "", "", fmt.Errorf("chat_id 为空")
+	}
+
+	req := larkim.NewListMessageReqBuilder().
+		ContainerIdType("chat").
+		ContainerId(chatID).
+		SortType("ByCreateTimeDesc").
+		PageSize(10).
+		CardMsgContentType("raw_card_content").
+		Build()
+	resp, err := c.sdk.Im.Message.List(ctx, req)
+	if err != nil {
+		return "", "", fmt.Errorf("feishu list group messages: %w", err)
+	}
+	if !resp.Success() {
+		return "", "", fmt.Errorf("feishu list group messages api error: code=%d msg=%s req_id=%s", resp.Code, resp.Msg, resp.RequestId())
+	}
+	if resp.Data == nil || len(resp.Data.Items) == 0 {
+		return "", "", nil
+	}
+
+	for _, item := range resp.Data.Items {
+		if item == nil || item.Body == nil || item.Body.Content == nil {
+			continue
+		}
+		if item.Deleted != nil && *item.Deleted {
+			continue
+		}
+		msgID := derefStr(item.MessageId)
+		if msgID == "" || msgID == excludeMessageID {
+			continue
+		}
+		if c.isSelfSender(item.Sender, botOpenID) {
+			continue
+		}
+		text := ExtractPlainText(derefStr(item.MsgType), *item.Body.Content, nil)
+		if text == "" {
+			continue
+		}
+		return msgID, text, nil
+	}
+	return "", "", nil
+}
+
+func (c *Client) isSelfSender(sender *larkim.Sender, botOpenID string) bool {
+	if sender == nil {
+		return false
+	}
+	id := derefStr(sender.Id)
+	openBotID := derefStr(sender.OpenBotId)
+	if botOpenID != "" && (id == botOpenID || openBotID == botOpenID) {
+		return true
+	}
+	if c.appID != "" && derefStr(sender.SenderType) == "app" && id == c.appID {
+		return true
+	}
+	return false
 }

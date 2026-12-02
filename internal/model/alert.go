@@ -33,6 +33,7 @@ func NormalizeSeverity(raw string) Severity {
 type IncomingMessage struct {
 	EventID     string
 	MessageID   string
+	ParentID    string // 被引用回复的父消息 ID（仅回复消息场景有值）
 	ChatID      string
 	ChatType    string // "group" 或 "p2p"
 	SenderID    string // 发送者 open_id（若是用户或应用机器人）
@@ -41,8 +42,8 @@ type IncomingMessage struct {
 	RawContent  string
 	PlainText   string // 抽取后的纯文本内容
 	IsMentioned bool   // 是否 @了本机器人
-	Command     string // 内置命令（如 "/help"、"/info"、"/branch"），非命令时为空
-	CommandArgs string // 内置命令参数（如 "/branch release/v2.3" 中的 "release/v2.3"）
+	Command     string // 内置命令（如 "/help"、"/info"、"/set"、"/save"），非命令时为空
+	CommandArgs string // 内置命令参数（如 "/set git_branch=release/v2.3" 中的参数部分）
 	ReceivedAt  time.Time
 }
 

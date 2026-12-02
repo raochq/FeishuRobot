@@ -2,9 +2,11 @@ package feishu
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
@@ -22,6 +24,7 @@ func ParseReceiveEvent(event *larkim.P2MessageReceiveV1, botOpenID string) *mode
 	msg := event.Event.Message
 	incoming := &model.IncomingMessage{
 		MessageID:  derefStr(msg.MessageId),
+		ParentID:   derefStr(msg.ParentId),
 		ChatID:     derefStr(msg.ChatId),
 		ChatType:   derefStr(msg.ChatType),
 		MsgType:    derefStr(msg.MessageType),
@@ -73,7 +76,7 @@ func ExtractPlainText(msgType, rawContent string, mentions []*larkim.MentionEven
 		text = extractTextMessage(rawContent)
 	case "post":
 		text = extractPostMessage(rawContent)
-	case "interactive":
+	case "interactive", "card":
 		text = extractInteractiveCard(rawContent)
 	default:
 		return ""
@@ -225,7 +228,7 @@ func appendNonEmpty(out *[]string, s string) {
 	*out = append(*out, s)
 }
 
-// ParseCommand 识别内置命令及参数（如 /help、/info、/branch <分支名称>）。
+// ParseCommand 识别内置命令及参数（如 /help、/info、/set key1=value1 key2=value2、/save）。
 // 群聊中仅在 @机器人 时生效，单聊中直接生效。
 func ParseCommand(plainText string, isMentioned bool, chatType string) (cmd string, args string) {
 	if !isMentioned && chatType != "p2p" {
@@ -253,10 +256,108 @@ func ParseCommand(plainText string, isMentioned bool, chatType string) (cmd stri
 		if rest == "" {
 			return "/info", ""
 		}
-	case "/branch", "branch":
-		return "/branch", rest
+	case "/set", "set":
+		return "/set", rest
+	case "/save", "save":
+		return "/save", rest
 	}
 	return "", ""
+}
+
+// KeyValue 表示 /set 命令解析出的单个键值对。
+type KeyValue struct {
+	Key   string
+	Value string
+}
+
+// ParseKeyValueArgs 解析 "key1=value1 key2=\"value with space\"" 形式的参数列表。
+func ParseKeyValueArgs(raw string) ([]KeyValue, error) {
+	tokens, err := splitShellLikeTokens(raw)
+	if err != nil {
+		return nil, err
+	}
+	if len(tokens) == 0 {
+		return nil, fmt.Errorf("请提供至少一个 key=value 参数")
+	}
+
+	pairs := make([]KeyValue, 0, len(tokens))
+	for _, tok := range tokens {
+		eqIdx := strings.IndexByte(tok, '=')
+		if eqIdx <= 0 {
+			return nil, fmt.Errorf("参数 %q 缺少 '=' 或键名为空，请使用 key=value 格式", tok)
+		}
+		key := strings.ToLower(strings.TrimSpace(tok[:eqIdx]))
+		val := strings.TrimSpace(tok[eqIdx+1:])
+		if key == "" {
+			return nil, fmt.Errorf("参数 %q 的键名不能为空", tok)
+		}
+		pairs = append(pairs, KeyValue{Key: key, Value: val})
+	}
+	return pairs, nil
+}
+
+// splitShellLikeTokens 按空白切分参数，同时保留双引号或单引号包裹的含空格值（如 extra_prompt="foo bar"）。
+func splitShellLikeTokens(input string) ([]string, error) {
+	var (
+		tokens  []string
+		cur     strings.Builder
+		inQuote rune
+		escaped bool
+		hasChar bool
+	)
+
+	flush := func() {
+		if hasChar {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+			hasChar = false
+		}
+	}
+
+	for _, r := range input {
+		if escaped {
+			cur.WriteRune(r)
+			hasChar = true
+			escaped = false
+			continue
+		}
+
+		if inQuote != 0 {
+			if r == '\\' && inQuote == '"' {
+				escaped = true
+				continue
+			}
+			if r == inQuote {
+				inQuote = 0
+				hasChar = true
+				continue
+			}
+			cur.WriteRune(r)
+			hasChar = true
+			continue
+		}
+
+		switch {
+		case unicode.IsSpace(r):
+			flush()
+		case r == '"' || r == '\'':
+			inQuote = r
+			hasChar = true
+		default:
+			cur.WriteRune(r)
+			hasChar = true
+		}
+	}
+
+	if escaped {
+		cur.WriteByte('\\')
+		hasChar = true
+	}
+	if inQuote != 0 {
+		return nil, fmt.Errorf("参数中存在未闭合的引号 %q", inQuote)
+	}
+	flush()
+	return tokens, nil
 }
 
 func normalizeBlankLines(s string) string {

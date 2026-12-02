@@ -86,7 +86,7 @@ func TestParseReceiveEvent_CommandAndMention(t *testing.T) {
 	}
 }
 
-func TestParseCommand_HelpAndBranch(t *testing.T) {
+func TestParseCommand_AllBuiltinCommands(t *testing.T) {
 	cases := []struct {
 		name        string
 		text        string
@@ -98,10 +98,14 @@ func TestParseCommand_HelpAndBranch(t *testing.T) {
 		{"p2p help", "/help", false, "p2p", "/help", ""},
 		{"group mention help", "  /HELP  ", true, "group", "/help", ""},
 		{"group unmentioned help ignored", "/help", false, "group", "", ""},
-		{"p2p branch with arg", "/branch release/v2.4", false, "p2p", "/branch", "release/v2.4"},
-		{"group mention branch", "/branch   hotfix/pay-101  ", true, "group", "/branch", "hotfix/pay-101"},
-		{"branch without arg", "/branch", false, "p2p", "/branch", ""},
-		{"non command", "帮我看下 /branch 这个报错", true, "group", "", ""},
+		{"p2p set with kv", "/set git_branch=release/v2.4 environment=staging", false, "p2p", "/set", "git_branch=release/v2.4 environment=staging"},
+		{"group mention set", "/set   git_branch=hotfix/pay-101  ", true, "group", "/set", "git_branch=hotfix/pay-101"},
+		{"set without arg", "/set", false, "p2p", "/set", ""},
+		{"p2p save", "/save", false, "p2p", "/save", ""},
+		{"p2p save custom name", "/save 我的测试会话", false, "p2p", "/save", "我的测试会话"},
+		{"group mention save", " /SAVE ", true, "group", "/save", ""},
+		{"group unmentioned save ignored", "/save", false, "group", "", ""},
+		{"non command", "帮我看下 /set 这个报错", true, "group", "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,5 +114,31 @@ func TestParseCommand_HelpAndBranch(t *testing.T) {
 				t.Fatalf("ParseCommand(%q) = (%q, %q), want (%q, %q)", tc.text, cmd, args, tc.wantCmd, tc.wantArgs)
 			}
 		})
+	}
+}
+
+func TestParseKeyValueArgs(t *testing.T) {
+	pairs, err := ParseKeyValueArgs(`git_branch=release/v2.3 extra_prompt="重点关注 支付超时" name='生产 核心群' service=`)
+	if err != nil {
+		t.Fatalf("ParseKeyValueArgs failed: %v", err)
+	}
+	if len(pairs) != 4 {
+		t.Fatalf("expected 4 pairs, got %+v", pairs)
+	}
+	if pairs[0].Key != "git_branch" || pairs[0].Value != "release/v2.3" ||
+		pairs[1].Key != "extra_prompt" || pairs[1].Value != "重点关注 支付超时" ||
+		pairs[2].Key != "name" || pairs[2].Value != "生产 核心群" ||
+		pairs[3].Key != "service" || pairs[3].Value != "" {
+		t.Fatalf("unexpected parsed pairs: %+v", pairs)
+	}
+
+	if _, err := ParseKeyValueArgs(""); err == nil {
+		t.Fatalf("expected error for empty args")
+	}
+	if _, err := ParseKeyValueArgs("invalid_without_eq"); err == nil {
+		t.Fatalf("expected error for missing '='")
+	}
+	if _, err := ParseKeyValueArgs(`name="unclosed quote`); err == nil {
+		t.Fatalf("expected error for unclosed quote")
 	}
 }

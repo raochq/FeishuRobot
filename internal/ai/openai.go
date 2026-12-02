@@ -228,23 +228,23 @@ func (a *OpenAICompatibleAnalyzer) buildUserPrompt(req *AnalyzeRequest) string {
 	var b strings.Builder
 	b.WriteString("## 告警上下文元信息\n")
 	if req.Group.Name != "" {
-		b.WriteString(fmt.Sprintf("- 告警群：%s\n", req.Group.Name))
+		fmt.Fprintf(&b, "- 告警群：%s\n", req.Group.Name)
 	}
 	if req.Group.Environment != "" {
-		b.WriteString(fmt.Sprintf("- 所属环境：%s\n", req.Group.Environment))
+		fmt.Fprintf(&b, "- 所属环境：%s\n", req.Group.Environment)
 	}
 	if req.Group.Service != "" {
-		b.WriteString(fmt.Sprintf("- 关联服务：%s\n", req.Group.Service))
+		fmt.Fprintf(&b, "- 关联服务：%s\n", req.Group.Service)
 	}
 	if req.Group.GitBranch != "" {
-		b.WriteString(fmt.Sprintf("- 代码定位 Git 分支：%s", req.Group.GitBranch))
+		fmt.Fprintf(&b, "- 代码定位 Git 分支：%s", req.Group.GitBranch)
 		if req.CommitShortSHA != "" {
-			b.WriteString(fmt.Sprintf(" (commit: %s)", req.CommitShortSHA))
+			fmt.Fprintf(&b, " (commit: %s)", req.CommitShortSHA)
 		}
 		b.WriteByte('\n')
 	}
 	if req.Group.ExtraPrompt != "" {
-		b.WriteString(fmt.Sprintf("- 群专属背景说明：%s\n", req.Group.ExtraPrompt))
+		fmt.Fprintf(&b, "- 群专属背景说明：%s\n", req.Group.ExtraPrompt)
 	}
 
 	alertText := truncateString(req.Message.PlainText, a.cfg.MaxInputChars)
