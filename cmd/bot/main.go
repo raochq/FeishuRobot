@@ -20,6 +20,7 @@ import (
 	"feishu-alert-bot/internal/health"
 	"feishu-alert-bot/internal/model"
 	"feishu-alert-bot/internal/pipeline"
+	"feishu-alert-bot/internal/webhook"
 )
 
 func main() {
@@ -83,9 +84,21 @@ func main() {
 	})
 	pipe.Start(rootCtx)
 
-	// 4. 启动健康检查服务
+	// 4. 启动 Webhook 与内置诊断网页服务（若与 health.addr 相同则复用同一 HTTP 端口同时提供 /healthz）
+	var webSrv *webhook.Server
+	if cfg.Web.Enabled {
+		webSrv = webhook.NewServer(webhook.Options{
+			Config:       cfg,
+			CodeProvider: gitMgr,
+			Analyzer:     analyzer,
+			Sender:       feishuClient,
+			Logger:       logger,
+		})
+		webSrv.Start()
+	}
+
 	var healthSrv *health.Server
-	if cfg.Health.Enabled {
+	if cfg.Health.Enabled && (!cfg.Web.Enabled || strings.TrimSpace(cfg.Health.Addr) != strings.TrimSpace(cfg.Web.Addr)) {
 		healthSrv = health.NewServer(cfg.Health.Addr, logger)
 		healthSrv.Start()
 	}
@@ -118,6 +131,11 @@ func main() {
 
 	if err := pipe.Shutdown(shutdownCtx); err != nil {
 		logger.Warn("等待诊断管线退出超时", "err", err)
+	}
+	if webSrv != nil {
+		if err := webSrv.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("关闭 Webhook 与网页服务失败", "err", err)
+		}
 	}
 	if healthSrv != nil {
 		if err := healthSrv.Shutdown(shutdownCtx); err != nil {

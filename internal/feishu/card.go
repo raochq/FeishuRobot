@@ -48,6 +48,15 @@ func BuildAnalyzingCard(group model.GroupContext) (string, error) {
 
 // BuildDiagnosisCard 构建彩色分级 AI 诊断结果卡片（包含代码分支与定位引用）。
 func BuildDiagnosisCard(res *model.DiagnosisResult) (string, error) {
+	return buildDiagnosisCardWithOrigin(res, "", "")
+}
+
+// BuildWebhookDiagnosisCard 构建由 Webhook 或网页触发并主动推送到飞书群/用户的诊断卡片（附带触发来源与告警摘要）。
+func BuildWebhookDiagnosisCard(res *model.DiagnosisResult, source, alertMessage string) (string, error) {
+	return buildDiagnosisCardWithOrigin(res, source, alertMessage)
+}
+
+func buildDiagnosisCardWithOrigin(res *model.DiagnosisResult, source, alertMessage string) (string, error) {
 	if res == nil {
 		return BuildErrorCard(model.GroupContext{}, "诊断结果为空")
 	}
@@ -60,6 +69,9 @@ func BuildDiagnosisCard(res *model.DiagnosisResult) (string, error) {
 
 	// 顶部环境与分支标签
 	var metaParts []string
+	if source != "" {
+		metaParts = append(metaParts, "**触发来源**："+source)
+	}
 	if res.GroupName != "" {
 		metaParts = append(metaParts, "**群配置**："+res.GroupName)
 	}
@@ -78,6 +90,11 @@ func BuildDiagnosisCard(res *model.DiagnosisResult) (string, error) {
 	}
 	if len(metaParts) > 0 {
 		elements = append(elements, markdownElem(strings.Join(metaParts, "  |  ")), hrElem())
+	}
+
+	// 主动推送场景下没有被引用的原消息，在顶部附带一段精简的告警原文摘要便于收件人理解背景
+	if alertPreview := strings.TrimSpace(alertMessage); alertPreview != "" {
+		elements = append(elements, markdownElem("**📨 原始问题消息**\n```\n"+truncateForCard(alertPreview, 600)+"\n```"), hrElem())
 	}
 
 	// 若为非 JSON 降级内容，直接渲染 Markdown

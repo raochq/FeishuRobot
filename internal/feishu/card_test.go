@@ -130,3 +130,38 @@ func TestBuildHelpSetAndSaveCards(t *testing.T) {
 		t.Fatalf("unexpected save err card: %s", saveErr)
 	}
 }
+
+func TestInferReceiveIDTypeAndWebhookCard(t *testing.T) {
+	if got := InferReceiveIDType("oc_123", ""); got != "chat_id" {
+		t.Fatalf("expected chat_id, got %s", got)
+	}
+	if got := InferReceiveIDType("ou_123", ""); got != "open_id" {
+		t.Fatalf("expected open_id, got %s", got)
+	}
+	if got := InferReceiveIDType("on_123", ""); got != "union_id" {
+		t.Fatalf("expected union_id, got %s", got)
+	}
+	if got := InferReceiveIDType("alice@example.com", ""); got != "email" {
+		t.Fatalf("expected email, got %s", got)
+	}
+	if got := InferReceiveIDType("emp_001", ""); got != "user_id" {
+		t.Fatalf("expected user_id, got %s", got)
+	}
+	if got := InferReceiveIDType("custom", "chat_id"); got != "chat_id" {
+		t.Fatalf("expected explicit chat_id, got %s", got)
+	}
+
+	card, err := BuildWebhookDiagnosisCard(&model.DiagnosisResult{
+		Summary:   "订单超时",
+		Severity:  model.SeverityHigh,
+		GitBranch: "release/v2.3",
+	}, "Web控制台", "[CRITICAL] timeout error")
+	if err != nil {
+		t.Fatalf("BuildWebhookDiagnosisCard: %v", err)
+	}
+	for _, want := range []string{"Web控制台", "[CRITICAL] timeout error", "release/v2.3", "订单超时"} {
+		if !strings.Contains(card, want) {
+			t.Fatalf("webhook card missing %q", want)
+		}
+	}
+}

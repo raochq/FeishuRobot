@@ -109,9 +109,15 @@ pipeline:
   queue_size: 100                         # 异步队列缓冲容量
   task_timeout: 120s                      # 单条告警完整诊断链路总超时
 
+web:
+  enabled: true                           # 启用 Webhook 接口（POST /api/v1/webhook/diagnose）与内置诊断网页（GET /）
+  addr: ":8088"                           # 与 health.addr 一致时共用同一个端口（自动挂载 /healthz）
+  auth_token: ""                          # 可选：访问令牌（推荐通过环境变量 WEB_AUTH_TOKEN 注入）；留空免鉴权
+  timeout: 120s                           # 单次 Webhook/网页诊断超时
+
 health:
   enabled: true
-  addr: ":8080"                           # GET /healthz 探活端口
+  addr: ":8088"                           # GET /healthz 探活端口
 
 log:
   level: "info"                           # debug / info / warn / error

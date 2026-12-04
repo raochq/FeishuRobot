@@ -21,6 +21,6 @@ COPY configs/config.example.yaml /app/configs/config.example.yaml
 RUN mkdir -p /app/data/repos && chown -R botuser:botuser /app
 USER botuser
 
-EXPOSE 8080
+EXPOSE 8088
 ENTRYPOINT ["/app/feishu-alert-bot"]
 CMD ["-config", "/app/config.yaml"]

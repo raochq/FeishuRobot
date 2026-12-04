@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type Config struct {
 	Filter       FilterConfig           `yaml:"filter"`
 	Dedup        DedupConfig            `yaml:"dedup"`
 	Pipeline     PipelineConfig         `yaml:"pipeline"`
+	Web          WebConfig              `yaml:"web"`
 	Health       HealthConfig           `yaml:"health"`
 	Log          LogConfig              `yaml:"log"`
 
@@ -111,6 +113,13 @@ type PipelineConfig struct {
 	TaskTimeout time.Duration `yaml:"task_timeout"`
 }
 
+type WebConfig struct {
+	Enabled   bool          `yaml:"enabled"`
+	Addr      string        `yaml:"addr"`
+	AuthToken string        `yaml:"auth_token"`
+	Timeout   time.Duration `yaml:"timeout"`
+}
+
 type HealthConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	Addr    string `yaml:"addr"`
@@ -168,9 +177,14 @@ func DefaultConfig() *Config {
 			QueueSize:   100,
 			TaskTimeout: 120 * time.Second,
 		},
+		Web: WebConfig{
+			Enabled: true,
+			Addr:    ":8088",
+			Timeout: 120 * time.Second,
+		},
 		Health: HealthConfig{
 			Enabled: true,
-			Addr:    ":8080",
+			Addr:    ":8088",
 		},
 		Log: LogConfig{
 			Level:  "info",
@@ -237,6 +251,12 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := strings.TrimSpace(os.Getenv("HEALTH_ADDR")); v != "" {
 		cfg.Health.Addr = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WEB_ADDR")); v != "" {
+		cfg.Web.Addr = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WEB_AUTH_TOKEN")); v != "" {
+		cfg.Web.AuthToken = v
 	}
 	if v := strings.TrimSpace(os.Getenv("LOG_LEVEL")); v != "" {
 		cfg.Log.Level = v
@@ -476,6 +496,24 @@ func (c *Config) UpdateChatConfig(chatID string, updates map[string]string) erro
 		ov["git_repo_url"] = ""
 	}
 	return nil
+}
+
+// ListConfiguredGroups 返回当前所有已配置群的安全只读快照（按 chat_id 排序，供 Web UI 快速选择）。
+func (c *Config) ListConfiguredGroups() []model.GroupContext {
+	c.mu.RLock()
+	chatIDs := make([]string, 0, len(c.Groups))
+	for chatID := range c.Groups {
+		chatIDs = append(chatIDs, chatID)
+	}
+	c.mu.RUnlock()
+
+	sort.Strings(chatIDs)
+	out := make([]model.GroupContext, 0, len(chatIDs))
+	for _, chatID := range chatIDs {
+		g, _ := c.ResolveGroup(chatID, "group")
+		out = append(out, g)
+	}
+	return out
 }
 
 // AllGitTargets 返回所有已配置（含默认）且需要使用的仓库与分支组合，用于启动预热检查。

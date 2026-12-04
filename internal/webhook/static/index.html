@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>飞书告警 AI 智能诊断控制台</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #0b1220;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --info: #38bdf8;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, #1e293b 0%, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.55;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .header-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 18px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+    main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: minmax(360px, 480px) minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: rgba(30, 41, 59, 0.88);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+    }
+    .card h2 {
+      margin: 0 0 16px 0;
+      font-size: 16px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .field {
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 6px;
+      color: #cbd5e1;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    input[type="text"], input[type="password"], textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color .15s;
+    }
+    input:focus, textarea:focus {
+      border-color: var(--primary);
+    }
+    textarea {
+      resize: vertical;
+      min-height: 150px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .chip {
+      padding: 4px 10px;
+      font-size: 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: #cbd5e1;
+      cursor: pointer;
+      transition: all .15s;
+    }
+    .chip:hover {
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .chip.active {
+      background: rgba(59, 130, 246, 0.22);
+      border-color: var(--primary);
+      color: #93c5fd;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    details {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: rgba(11, 18, 32, 0.55);
+      margin-bottom: 14px;
+    }
+    details summary {
+      cursor: pointer;
+      font-size: 13px;
+      color: #cbd5e1;
+      font-weight: 500;
+      user-select: none;
+    }
+    details[open] summary {
+      margin-bottom: 12px;
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s, opacity .15s;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      flex: 1;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-ghost {
+      background: var(--surface-2);
+      color: #cbd5e1;
+      border: 1px solid var(--border);
+      font-weight: 500;
+      font-size: 12px;
+      padding: 6px 10px;
+    }
+    .btn-ghost:hover { border-color: var(--primary); color: #fff; }
+    .empty-state {
+      text-align: center;
+      padding: 56px 20px;
+      color: var(--muted);
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .sev-critical { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
+    .sev-high { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.5); }
+    .sev-medium { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.5); }
+    .sev-low { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.5); }
+    .sev-unknown { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.4); }
+    .result-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 10px 0 16px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .section {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(51, 65, 85, 0.7);
+    }
+    .section h3 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: #e2e8f0;
+    }
+    .section ul, .section ol {
+      margin: 0;
+      padding-left: 20px;
+    }
+    .section li {
+      margin-bottom: 6px;
+      font-size: 13px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: rgba(15, 23, 42, 0.85);
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: #93c5fd;
+    }
+    pre {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 8px 0 0;
+    }
+    .alert-box {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    .alert-warn { background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4); color: #fde68a; }
+    .alert-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45); color: #fecaca; }
+    .notify-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+    .ok-tag { color: var(--success); font-weight: 600; }
+    .fail-tag { color: var(--danger); font-weight: 600; }
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(255,255,255,.35);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon">AI</div>
+        <div>
+          <h1>飞书告警 AI 智能诊断控制台</h1>
+          <p>支持网页手动提交与外部应用 Webhook 推送 · 自动结合指定 Git 分支源码定位根因并推送飞书</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <span class="pill"><span class="dot"></span><span id="metaModel">模型加载中...</span></span>
+        <span class="pill">Webhook: <code>POST /api/v1/webhook/diagnose</code></span>
+        <button class="btn-ghost" type="button" id="tokenBtn" style="display:none;">设置访问令牌</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>
+        <span>提交问题诊断</span>
+        <button class="btn-ghost" type="button" id="fillDemoBtn">填充示例</button>
+      </h2>
+
+      <div id="authNotice" class="alert-box alert-warn" style="display:none;">
+        当前服务启用了 Webhook 令牌鉴权，请先填写访问令牌（将仅保存在本机浏览器 localStorage）。
+        <div style="margin-top:8px; display:flex; gap:8px;">
+          <input type="password" id="authTokenInput" placeholder="输入 web.auth_token" />
+          <button class="btn-ghost" type="button" id="saveTokenBtn">保存</button>
+        </div>
+      </div>
+
+      <form id="diagnoseForm">
+        <div class="field" id="quickGroupsWrap" style="display:none;">
+          <label>快捷选择已配置飞书群（点击同时带入该群分支并勾选通知）</label>
+          <div class="chips" id="quickGroups"></div>
+        </div>
+
+        <div class="field">
+          <label for="branch" style="display:flex; justify-content:space-between; align-items:center;">
+            <span>出问题的 Git 分支名</span>
+            <button class="btn-ghost" type="button" id="refreshBranchesBtn" style="padding:3px 8px; font-size:11px;">刷新分支</button>
+          </label>
+          <input type="text" id="branch" name="branch" list="branchList" placeholder="例如：main / release/v2.3 / dev/tw_dev" />
+          <datalist id="branchList"></datalist>
+          <div class="chips" id="branchChips"></div>
+          <div class="hint" id="branchHint">AI 将以无 checkout 方式只读检索该分支最新源码与近期提交。</div>
+        </div>
+
+        <div class="field">
+          <label for="message">告警 / 问题消息内容 *</label>
+          <textarea id="message" name="message" required placeholder="粘贴告警信息、错误日志、异常堆栈或问题描述..."></textarea>
+        </div>
+
+        <div class="field">
+          <label for="notifyTargets">需要通知的飞书群或用户（可选，支持多个，逗号或换行分隔）</label>
+          <input type="text" id="notifyTargets" name="notifyTargets" placeholder="oc_xxx(群ID)、ou_xxx(用户open_id) 或 user@company.com" />
+          <div class="hint">自动识别 ID 类型：<code>oc_</code>→群聊、<code>ou_</code>→用户、含 <code>@</code>→邮箱。留空则仅在网页返回结果，不推送飞书。</div>
+        </div>
+
+        <details>
+          <summary>高级可选参数（环境 / 服务 / 补充提示词）</summary>
+          <div class="grid-2">
+            <div class="field">
+              <label for="environment">所属环境</label>
+              <input type="text" id="environment" placeholder="如 prod / staging" />
+            </div>
+            <div class="field">
+              <label for="service">关联服务</label>
+              <input type="text" id="service" placeholder="如 order-service" />
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="extraPrompt">补充排查说明</label>
+            <input type="text" id="extraPrompt" placeholder="例如：重点关注数据库连接池与最近上线改动" />
+          </div>
+        </details>
+
+        <div class="actions">
+          <button type="submit" class="btn-primary" id="submitBtn">开始 AI 诊断</button>
+        </div>
+      </form>
+
+      <details style="margin-top:16px; margin-bottom:0;">
+        <summary>查看当前参数的 Webhook <code>curl</code> 调用示例</summary>
+        <pre id="curlPreview"></pre>
+        <button class="btn-ghost" type="button" id="copyCurlBtn" style="margin-top:8px;">复制 curl 命令</button>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>AI 诊断结果</span>
+        <span id="elapsedLabel" style="font-size:12px; color:var(--muted); font-weight:400;"></span>
+      </h2>
+      <div id="resultContainer">
+        <div class="empty-state">
+          在左侧输入出问题的 Git 分支与告警内容后点击「开始 AI 诊断」，<br />
+          分析结果将在此处实时展示，并按需推送到指定的飞书群或用户。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const TOKEN_KEY = "feishu_alert_bot_web_token";
+    let metaData = { groups: [], default_branch: "" };
+    let selectedChats = new Set();
+
+    const $ = (id) => document.getElementById(id);
+
+    function getToken() {
+      return localStorage.getItem(TOKEN_KEY) || "";
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function parseTargetsInput(raw) {
+      const items = String(raw || "")
+        .split(/[\n,，;；\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const seen = new Set();
+      const out = [];
+      for (const id of items) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          out.push({ id });
+        }
+      }
+      return out;
+    }
+
+    function buildPayload() {
+      const payload = {
+        branch: $("branch").value.trim(),
+        message: $("message").value.trim(),
+        source: "Web控制台",
+      };
+      const targets = parseTargetsInput($("notifyTargets").value);
+      if (targets.length > 0) payload.notify_targets = targets;
+      const env = $("environment").value.trim();
+      const svc = $("service").value.trim();
+      const extra = $("extraPrompt").value.trim();
+      if (env) payload.environment = env;
+      if (svc) payload.service = svc;
+      if (extra) payload.extra_prompt = extra;
+      return payload;
+    }
+
+    function updateCurlPreview() {
+      const payload = buildPayload();
+      if (!payload.message) payload.message = "[CRITICAL] order-service timeout at internal/order/service.go:42";
+      if (!payload.branch) payload.branch = metaData.default_branch || "main";
+      const url = window.location.origin + "/api/v1/webhook/diagnose";
+      const authLine = metaData.auth_required ? ` \\\n  -H "Authorization: Bearer <YOUR_TOKEN>"` : "";
+      const jsonStr = JSON.stringify(payload, null, 2).replace(/'/g, "'\\''");
+      $("curlPreview").textContent = `curl -X POST "${url}" \\\n  -H "Content-Type: application/json"${authLine} \\\n  -d '${jsonStr}'`;
+    }
+
+    async function loadMeta() {
+      const headers = {};
+      if (getToken()) headers["Authorization"] = "Bearer " + getToken();
+      try {
+        const resp = await fetch("/api/v1/meta", { headers });
+        metaData = await resp.json();
+        if (metaData.auth_required) {
+          $("tokenBtn").style.display = "inline-block";
+          if (!metaData.authenticated) {
+            $("authNotice").style.display = "block";
+            $("metaModel").textContent = "需要访问令牌";
+            updateCurlPreview();
+            return;
+          }
+        }
+        $("authNotice").style.display = "none";
+        $("metaModel").textContent = "模型: " + (metaData.ai_model || "未配置");
+        if (metaData.default_branch && !$("branch").value) {
+          $("branch").value = metaData.default_branch;
+        }
+        renderBranchSuggestions();
+        renderQuickGroups();
+        updateCurlPreview();
+      } catch (e) {
+        $("metaModel").textContent = "连接服务失败";
+      }
+    }
+
+    function renderBranchSuggestions() {
+      const list = $("branchList");
+      const chips = $("branchChips");
+      const hint = $("branchHint");
+      list.innerHTML = "";
+      chips.innerHTML = "";
+
+      const branches = [];
+      const seen = new Set();
+      const add = (b) => {
+        b = String(b || "").trim();
+        if (!b || seen.has(b)) return;
+        seen.add(b);
+        branches.push(b);
+      };
+
+      // 优先使用服务端从默认 Git 仓库读取到的真实分支列表
+      for (const b of metaData.branches || []) add(b);
+      if (metaData.default_branch) add(metaData.default_branch);
+      for (const g of metaData.groups || []) add(g.git_branch);
+
+      for (const b of branches) {
+        const opt = document.createElement("option");
+        opt.value = b;
+        list.appendChild(opt);
+      }
+
+      // 展示前 8 个最常用/最近活跃分支作为快捷点选标签
+      const curVal = $("branch").value.trim();
+      const quickList = branches.slice(0, 8);
+      for (const b of quickList) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip" + (curVal === b ? " active" : "");
+        chip.textContent = b;
+        chip.onclick = () => {
+          $("branch").value = b;
+          renderBranchSuggestions();
+          updateCurlPreview();
+        };
+        chips.appendChild(chip);
+      }
+
+      if (metaData.branch_source === "default_git_repo" && branches.length > 0) {
+        hint.textContent = `已优先从默认 Git 仓库加载 ${branches.length} 个分支（按最近提交倒序），支持点击标签或输入筛选。`;
+      } else {
+        hint.textContent = "AI 将以无 checkout 方式只读检索该分支最新源码与近期提交。";
+      }
+    }
+
+    function renderQuickGroups() {
+      const groups = metaData.groups || [];
+      if (groups.length === 0) {
+        $("quickGroupsWrap").style.display = "none";
+        return;
+      }
+      $("quickGroupsWrap").style.display = "block";
+      const container = $("quickGroups");
+      container.innerHTML = "";
+      for (const g of groups) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip" + (selectedChats.has(g.chat_id) ? " active" : "");
+        chip.textContent = `${g.name || g.chat_id} (${g.git_branch || "默认"})`;
+        chip.title = `chat_id: ${g.chat_id}`;
+        chip.onclick = () => {
+          const current = parseTargetsInput($("notifyTargets").value).map((x) => x.id);
+          if (selectedChats.has(g.chat_id)) {
+            selectedChats.delete(g.chat_id);
+            $("notifyTargets").value = current.filter((id) => id !== g.chat_id).join(", ");
+          } else {
+            selectedChats.add(g.chat_id);
+            if (!current.includes(g.chat_id)) current.push(g.chat_id);
+            $("notifyTargets").value = current.join(", ");
+            if (g.git_branch) $("branch").value = g.git_branch;
+            if (g.environment) $("environment").value = g.environment;
+            if (g.service) $("service").value = g.service;
+          }
+          renderQuickGroups();
+          renderBranchSuggestions();
+          updateCurlPreview();
+        };
+        container.appendChild(chip);
+      }
+    }
+
+    function renderResult(data) {
+      const root = $("resultContainer");
+      if (data.error) {
+        root.innerHTML = `<div class="alert-box alert-err"><strong>诊断失败：</strong>${escapeHtml(data.error)}</div>`;
+        return;
+      }
+
+      const d = data.diagnosis || {};
+      const sev = (d.severity || "unknown").toLowerCase();
+      let html = "";
+
+      if (data.git_warning) {
+        html += `<div class="alert-box alert-warn">⚠️ ${escapeHtml(data.git_warning)}</div>`;
+      }
+
+      html += `
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span class="badge sev-${escapeHtml(sev)}">${escapeHtml(sev)}</span>
+          <strong style="font-size:15px;">${escapeHtml(d.summary || "诊断完成")}</strong>
+        </div>
+        <div class="result-meta">
+          <span>请求 ID: <code>${escapeHtml(data.request_id)}</code></span>
+          ${d.git_branch ? `<span>分支: <code>${escapeHtml(d.git_branch)}${d.commit_short_sha ? " @ " + escapeHtml(d.commit_short_sha) : ""}</code></span>` : ""}
+          ${d.model ? `<span>模型: <code>${escapeHtml(d.model)}</code></span>` : ""}
+          <span>代码检索: <code>${d.tool_calls_count || 0} 次</code></span>
+          <span>耗时: <code>${((d.duration_ms || 0) / 1000).toFixed(2)}s</code></span>
+        </div>
+      `;
+
+      if (d.raw_markdown && !d.summary && (!d.root_causes || d.root_causes.length === 0)) {
+        html += `<div class="section"><h3>诊断详情</h3><pre>${escapeHtml(d.raw_markdown)}</pre></div>`;
+      } else {
+        if (d.root_causes && d.root_causes.length > 0) {
+          html += `<div class="section"><h3>🔍 可能根因</h3><ol>${d.root_causes.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol></div>`;
+        }
+        if (d.code_references && d.code_references.length > 0) {
+          html += `<div class="section"><h3>📂 相关代码定位</h3><ul>${d.code_references.map((ref) => {
+            const loc = ref.line ? `${ref.file}:${ref.line}` : ref.file;
+            return `<li><code>${escapeHtml(loc)}</code>${ref.reason ? " — " + escapeHtml(ref.reason) : ""}</li>`;
+          }).join("")}</ul></div>`;
+        }
+        if (d.check_steps && d.check_steps.length > 0) {
+          html += `<div class="section"><h3>🛠️ 建议排查步骤</h3><ol>${d.check_steps.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol></div>`;
+        }
+        if (d.suggestions && d.suggestions.length > 0) {
+          html += `<div class="section"><h3>✅ 处置与修复建议</h3><ol>${d.suggestions.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol></div>`;
+        }
+      }
+
+      const receipts = data.notifications || [];
+      if (receipts.length > 0) {
+        html += `<div class="section"><h3>📨 飞书通知推送回执</h3>`;
+        for (const r of receipts) {
+          const statusHtml = r.success
+            ? `<span class="ok-tag">✓ 已发送</span>`
+            : `<span class="fail-tag">✗ 失败: ${escapeHtml(r.error)}</span>`;
+          html += `
+            <div class="notify-row">
+              <div><code>${escapeHtml(r.id_type)}</code> <span>${escapeHtml(r.id)}</span></div>
+              <div>${statusHtml}</div>
+            </div>
+          `;
+        }
+        html += `</div>`;
+      }
+
+      root.innerHTML = html;
+    }
+
+    $("diagnoseForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = buildPayload();
+      if (!payload.message) return;
+
+      const btn = $("submitBtn");
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span>AI 正在结合代码分支分析...`;
+
+      const startAt = Date.now();
+      const timer = setInterval(() => {
+        $("elapsedLabel").textContent = `已耗时 ${((Date.now() - startAt) / 1000).toFixed(1)}s`;
+      }, 200);
+
+      $("resultContainer").innerHTML = `
+        <div class="empty-state">
+          <div class="spinner" style="width:22px;height:22px;border-width:3px;margin-bottom:12px;"></div><br />
+          正在读取分支 <code>${escapeHtml(payload.branch || metaData.default_branch || "默认")}</code> 并调用大模型诊断，请稍候...
+        </div>
+      `;
+
+      try {
+        const headers = { "Content-Type": "application/json" };
+        if (getToken()) headers["Authorization"] = "Bearer " + getToken();
+
+        const resp = await fetch("/api/v1/webhook/diagnose", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (resp.status === 401) {
+          $("authNotice").style.display = "block";
+        }
+        renderResult(data);
+      } catch (err) {
+        renderResult({ error: "请求异常：" + err.message });
+      } finally {
+        clearInterval(timer);
+        btn.disabled = false;
+        btn.textContent = "开始 AI 诊断";
+      }
+    });
+
+    ["branch", "message", "notifyTargets", "environment", "service", "extraPrompt"].forEach((id) => {
+      $(id).addEventListener("input", () => {
+        if (id === "branch") renderBranchSuggestions();
+        updateCurlPreview();
+      });
+    });
+
+    $("refreshBranchesBtn").addEventListener("click", async () => {
+      const btn = $("refreshBranchesBtn");
+      btn.disabled = true;
+      btn.textContent = "刷新中...";
+      await loadMeta();
+      btn.disabled = false;
+      btn.textContent = "刷新分支";
+    });
+
+    $("fillDemoBtn").addEventListener("click", () => {
+      if (!$("branch").value) $("branch").value = metaData.default_branch || "main";
+      $("message").value = "[CRITICAL] order-service 下单超时\npanic: context deadline exceeded at internal/order/service.go:42\n下游支付网关平均延迟 5.2s，错误率飙升至 38%";
+      updateCurlPreview();
+    });
+
+    $("copyCurlBtn").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($("curlPreview").textContent);
+        $("copyCurlBtn").textContent = "已复制 ✓";
+        setTimeout(() => ($("copyCurlBtn").textContent = "复制 curl 命令"), 1500);
+      } catch (_) {}
+    });
+
+    $("tokenBtn").addEventListener("click", () => {
+      $("authNotice").style.display = $("authNotice").style.display === "none" ? "block" : "none";
+      $("authTokenInput").value = getToken();
+    });
+
+    $("saveTokenBtn").addEventListener("click", () => {
+      localStorage.setItem(TOKEN_KEY, $("authTokenInput").value.trim());
+      loadMeta();
+    });
+
+    loadMeta();
+  </script>
+</body>
+</html>

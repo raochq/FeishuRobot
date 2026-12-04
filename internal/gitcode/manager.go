@@ -91,6 +91,70 @@ func (m *Manager) ForGroup(ctx context.Context, group model.GroupContext) (*Bran
 	}, nil
 }
 
+// ListBranches 列出指定 Git 仓库（默认或群覆盖仓库）的真实分支列表（按最近提交时间倒序）以及当前 HEAD 分支名。
+func (m *Manager) ListBranches(ctx context.Context, group model.GroupContext) ([]string, string, error) {
+	if strings.TrimSpace(group.GitLocalPath) == "" && strings.TrimSpace(group.GitRepoURL) == "" {
+		return nil, "", errors.New("未配置 Git 仓库地址或本地路径")
+	}
+
+	repoDir, _, err := m.ensureRepo(ctx, group)
+	if err != nil {
+		return nil, "", err
+	}
+
+	// 读取仓库当前 HEAD 分支名（detached HEAD 时为空，忽略错误）
+	var headBranch string
+	if out, err := runGit(ctx, repoDir, m.cfg.CommandTimeout, "symbolic-ref", "--short", "HEAD"); err == nil {
+		headBranch = strings.TrimSpace(out)
+	}
+
+	out, err := runGit(ctx, repoDir, m.cfg.CommandTimeout,
+		"for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes/origin")
+	if err != nil {
+		return nil, headBranch, fmt.Errorf("列举 Git 分支失败: %w", err)
+	}
+
+	seen := make(map[string]struct{})
+	var branches []string
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || name == "HEAD" || strings.HasSuffix(name, "/HEAD") {
+			return
+		}
+		if _, exists := seen[name]; exists {
+			return
+		}
+		seen[name] = struct{}{}
+		branches = append(branches, name)
+	}
+
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		ref := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(ref, "refs/heads/"):
+			add(strings.TrimPrefix(ref, "refs/heads/"))
+		case strings.HasPrefix(ref, "refs/remotes/origin/"):
+			add(strings.TrimPrefix(ref, "refs/remotes/origin/"))
+		}
+	}
+
+	// 若仓库当前 HEAD 分支有效，确保它存在且优先展示
+	if headBranch != "" {
+		if _, ok := seen[headBranch]; ok {
+			reordered := make([]string, 0, len(branches))
+			reordered = append(reordered, headBranch)
+			for _, b := range branches {
+				if b != headBranch {
+					reordered = append(reordered, b)
+				}
+			}
+			branches = reordered
+		}
+	}
+
+	return branches, headBranch, nil
+}
+
 func (m *Manager) getState(key string) *repoState {
 	m.mu.Lock()
 	defer m.mu.Unlock()

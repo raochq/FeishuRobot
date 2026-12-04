@@ -191,4 +191,17 @@ func TestSecurityAndPreloadedHints(t *testing.T) {
 	if err != nil || commit.ShortSHA == "" || !strings.Contains(commit.Subject, "release v2.3") {
 		t.Fatalf("unexpected latest commit: %+v, err=%v", commit, err)
 	}
+
+	// ListBranches 测试：应返回 main 与 release/v2.3，并识别当前 HEAD 分支为 main
+	branches, head, err := mgr.ListBranches(ctx, model.GroupContext{GitLocalPath: repoDir})
+	if err != nil {
+		t.Fatalf("ListBranches failed: %v", err)
+	}
+	if head != "main" {
+		t.Fatalf("expected head branch main, got %q", head)
+	}
+	joined := strings.Join(branches, ",")
+	if len(branches) < 2 || !strings.Contains(joined, "main") || !strings.Contains(joined, "release/v2.3") {
+		t.Fatalf("expected main and release/v2.3 in branches, got %v", branches)
+	}
 }

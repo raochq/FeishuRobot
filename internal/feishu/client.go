@@ -19,6 +19,11 @@ type Messenger interface {
 	PatchCard(ctx context.Context, messageID, cardJSON string) error
 }
 
+// CardSender 定义主动向飞书群或用户推送交互式卡片的接口（用于 Webhook 与网页触发的通知推送）。
+type CardSender interface {
+	SendCard(ctx context.Context, receiveIDType, receiveID, cardJSON string) (string, error)
+}
+
 // NameResolver 定义获取飞书群名称与单聊用户昵称的可选接口。
 type NameResolver interface {
 	GetChatName(ctx context.Context, chatID string) (string, error)
@@ -124,6 +129,66 @@ func (c *Client) PatchCard(ctx context.Context, messageID, cardJSON string) erro
 		return fmt.Errorf("feishu patch card api error: code=%d msg=%s req_id=%s", resp.Code, resp.Msg, resp.RequestId())
 	}
 	return nil
+}
+
+// InferReceiveIDType 根据 ID 前缀/格式自动推断飞书 receive_id_type（chat_id / open_id / union_id / email / user_id）。
+func InferReceiveIDType(receiveID, explicitType string) string {
+	switch strings.ToLower(strings.TrimSpace(explicitType)) {
+	case "chat_id", "group", "chat":
+		return "chat_id"
+	case "open_id":
+		return "open_id"
+	case "union_id":
+		return "union_id"
+	case "email":
+		return "email"
+	case "user_id":
+		return "user_id"
+	}
+
+	id := strings.TrimSpace(receiveID)
+	switch {
+	case strings.HasPrefix(id, "oc_"):
+		return "chat_id"
+	case strings.HasPrefix(id, "ou_"):
+		return "open_id"
+	case strings.HasPrefix(id, "on_"):
+		return "union_id"
+	case strings.Contains(id, "@"):
+		return "email"
+	default:
+		return "user_id"
+	}
+}
+
+// SendCard 主动向指定飞书群或用户发送交互式卡片，返回消息 ID。
+func (c *Client) SendCard(ctx context.Context, receiveIDType, receiveID, cardJSON string) (string, error) {
+	receiveID = strings.TrimSpace(receiveID)
+	if receiveID == "" {
+		return "", fmt.Errorf("receive_id 不能为空")
+	}
+	idType := InferReceiveIDType(receiveID, receiveIDType)
+
+	req := larkim.NewCreateMessageReqBuilder().
+		ReceiveIdType(idType).
+		Body(larkim.NewCreateMessageReqBodyBuilder().
+			ReceiveId(receiveID).
+			MsgType(larkim.MsgTypeInteractive).
+			Content(cardJSON).
+			Build()).
+		Build()
+
+	resp, err := c.sdk.Im.Message.Create(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("feishu send card (%s=%s): %w", idType, receiveID, err)
+	}
+	if !resp.Success() {
+		return "", fmt.Errorf("feishu send card api error (%s=%s): code=%d msg=%s req_id=%s", idType, receiveID, resp.Code, resp.Msg, resp.RequestId())
+	}
+	if resp.Data != nil && resp.Data.MessageId != nil {
+		return *resp.Data.MessageId, nil
+	}
+	return "", nil
 }
 
 // GetChatName 调用 im/v1/chats/:chat_id 获取飞书群名称（需权限 im:chat:readonly）。

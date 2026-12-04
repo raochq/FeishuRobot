@@ -87,7 +87,38 @@
 
 ---
 
-## 三、环境变量覆盖（推荐生产使用）
+## 三、Webhook 接口与内置诊断网页
+
+服务默认在 `http://127.0.0.1:8088` 同时提供：
+- **内置诊断网页**：`GET /`（浏览器打开即可手动选择/输入 Git 分支、粘贴报错内容、勾选或填写需要通知的飞书群/用户，并实时查看 AI 诊断结果与推送回执）
+- **Webhook 诊断接口**：`POST /api/v1/webhook/diagnose`（别名 `POST /webhook/diagnose`）
+
+### Webhook 调用示例
+```bash
+curl -X POST "http://127.0.0.1:8088/api/v1/webhook/diagnose" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "branch": "release/v2.3",
+    "message": "[CRITICAL] 支付接口超时 at internal/pay/gateway.go:42 context deadline exceeded",
+    "environment": "prod",
+    "service": "order-service",
+    "source": "monitor-system",
+    "notify_targets": [
+      { "id": "oc_xxxxxxxxxxxxxxxx", "id_type": "chat_id" },
+      { "id": "ou_xxxxxxxxxxxxxxxx", "id_type": "open_id" }
+    ]
+  }'
+```
+
+- `branch`：出问题的 Git 分支名（留空时若 `notify_targets`/`notify_chats` 包含已配置群则自动继承该群分支，否则回退 `git.default_branch`）。
+- `message`：必填，告警或报错消息内容。
+- 通知目标支持 `notify_targets`、`notify_chats`（群 `chat_id` 列表）、`notify_users`（用户 `open_id`/`user_id`/`email`/`union_id` 列表）任意混用并自动去重；`id_type` 可省略自动推断（`oc_`→`chat_id`、`ou_`→`open_id`、`on_`→`union_id`、含 `@`→`email`）。不填则仅向请求方返回诊断结果，不推送飞书。
+- `async`：默认 `false`（同步等待 AI 诊断与飞书推送完成后返回完整结果与回执）；设为 `true` 则立即返回 `202 Accepted` 并在后台异步诊断与推送。
+- 若配置了 `web.auth_token`（或环境变量 `WEB_AUTH_TOKEN`），请求时携带 `Authorization: Bearer <token>` 或 `X-Webhook-Token: <token>` 即可。
+
+---
+
+## 四、环境变量覆盖（推荐生产使用）
 
 为避免密钥写入配置文件，以下环境变量会自动覆盖 `config.yaml` 中对应字段：
 
@@ -104,11 +135,13 @@
 | `GIT_DEFAULT_REPO_URL` | `git.default_repo_url` | 默认 Git 仓库 URL |
 | `GIT_DEFAULT_LOCAL_PATH` | `git.default_local_path` | 默认本地 Git 仓库路径 |
 | `GIT_DEFAULT_BRANCH` | `git.default_branch` | 默认 Git 分支 |
+| `WEB_ADDR` | `web.addr` | Webhook 与诊断网页监听地址（默认 `:8088`） |
+| `WEB_AUTH_TOKEN` | `web.auth_token` | 可选，Webhook 与网页 API 访问令牌 |
 | `LOG_LEVEL` | `log.level` | `debug` / `info` / `warn` / `error` |
 
 ---
 
-## 四、本地开发与 Docker 部署
+## 五、本地开发与 Docker 部署
 
 ### 运行单元测试与编译
 ```powershell
@@ -122,7 +155,7 @@ go build -o bin/feishu-alert-bot.exe ./cmd/bot
 docker build -t feishu-alert-bot:latest .
 
 docker run -d --name feishu-alert-bot \
-  -p 8080:8080 \
+  -p 8088:8088 \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
   -v $(pwd)/data/repos:/app/data/repos \
   -e FEISHU_APP_SECRET="your_secret" \
@@ -131,4 +164,4 @@ docker run -d --name feishu-alert-bot \
   feishu-alert-bot:latest
 ```
 
-健康检查接口：`GET http://127.0.0.1:8080/healthz`
+健康检查接口：`GET http://127.0.0.1:8088/healthz`
