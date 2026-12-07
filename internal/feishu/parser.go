@@ -13,7 +13,50 @@ import (
 	"feishu-alert-bot/internal/model"
 )
 
-var reMentionPlaceholder = regexp.MustCompile(`@_user_\d+`)
+var (
+	reMentionPlaceholder = regexp.MustCompile(`@_user_\d+`)
+	reInlineBranchTag    = regexp.MustCompile(`(?i)\[branch=([^\[\]\s]+)\]`)
+	reInlineNotifyTag    = regexp.MustCompile(`(?i)\[notify=([^\[\]]+)\]`)
+)
+
+// InlineAlertMeta 表示从告警消息文本中提取的内嵌元信息标签（如 [branch=dev/tw_dev] [notify=a@b.com]）。
+type InlineAlertMeta struct {
+	Branch        string
+	NotifyTargets []string
+}
+
+// ExtractInlineMeta 从消息文本中提取可选的 [branch=xxx] 与 [notify=id1,id2] 内嵌标签，
+// 便于通过飞书自定义机器人中转时按消息动态指定分析分支与额外通知对象。
+func ExtractInlineMeta(text string) InlineAlertMeta {
+	var meta InlineAlertMeta
+	if m := reInlineBranchTag.FindStringSubmatch(text); len(m) == 2 {
+		branch := strings.TrimSpace(m[1])
+		if branch != "" && !strings.HasPrefix(branch, "-") && !strings.Contains(branch, "..") {
+			meta.Branch = branch
+		}
+	}
+
+	seen := make(map[string]struct{})
+	for _, m := range reInlineNotifyTag.FindAllStringSubmatch(text, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		for _, part := range strings.FieldsFunc(m[1], func(r rune) bool {
+			return r == ',' || r == '，' || r == ';' || r == '；' || unicode.IsSpace(r)
+		}) {
+			id := strings.TrimSpace(part)
+			if id == "" {
+				continue
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			meta.NotifyTargets = append(meta.NotifyTargets, id)
+		}
+	}
+	return meta
+}
 
 // ParseReceiveEvent 将飞书 im.message.receive_v1 事件解析为标准化 IncomingMessage。
 func ParseReceiveEvent(event *larkim.P2MessageReceiveV1, botOpenID string) *model.IncomingMessage {

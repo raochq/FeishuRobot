@@ -142,3 +142,20 @@ func TestParseKeyValueArgs(t *testing.T) {
 		t.Fatalf("expected error for unclosed quote")
 	}
 }
+
+func TestExtractInlineMeta(t *testing.T) {
+	text := "[告警] [branch=dev/tw_dev] [notify=alice@example.com, ou_123, alice@example.com] pb.MessageErrorNoti ErrCode=-1088"
+	meta := ExtractInlineMeta(text)
+	if meta.Branch != "dev/tw_dev" {
+		t.Fatalf("expected branch dev/tw_dev, got %q", meta.Branch)
+	}
+	if len(meta.NotifyTargets) != 2 || meta.NotifyTargets[0] != "alice@example.com" || meta.NotifyTargets[1] != "ou_123" {
+		t.Fatalf("unexpected notify targets: %+v", meta.NotifyTargets)
+	}
+
+	// 非法分支格式（路径穿越 / 短横线前缀）应被忽略
+	bad := ExtractInlineMeta("[branch=../../etc] [branch=-bad]")
+	if bad.Branch != "" {
+		t.Fatalf("expected invalid branch ignored, got %q", bad.Branch)
+	}
+}

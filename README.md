@@ -116,6 +116,19 @@ curl -X POST "http://127.0.0.1:8088/api/v1/webhook/diagnose" \
 - `async`：默认 `false`（同步等待 AI 诊断与飞书推送完成后返回完整结果与回执）；设为 `true` 则立即返回 `202 Accepted` 并在后台异步诊断与推送。
 - 若配置了 `web.auth_token`（或环境变量 `WEB_AUTH_TOKEN`），请求时携带 `Authorization: Bearer <token>` 或 `X-Webhook-Token: <token>` 即可。
 
+### 云主机经「飞书自定义机器人」中转到内网（零内网打洞推荐方案）
+当业务机在公有云、本服务在内网（需要访问内网 Git 仓库）时，无需暴露内网端口：
+1. 在飞书告警群中添加一个「自定义机器人」，拿到 `https://open.feishu.cn/open-apis/bot/v2/hook/xxxx`（可配置安全关键词 `告警` 或启用签名校验），并将本自建应用机器人也拉入该群，在 `config.yaml` 中为该群配置 `trigger_mode: "auto"`。
+2. 在云主机上直接运行 [watch_error_log.sh](file:///e:/arao/feishuRobt/scripts/watch_error_log.sh)，将 `WEBHOOK_URL` 指向该飞书自定义机器人地址（脚本会自动识别走 `feishu` 模式并带上 `[branch=xxx]` 与可选 `[notify=...]` 标签）：
+   ```bash
+   WEBHOOK_URL="https://open.feishu.cn/open-apis/bot/v2/hook/xxxx" \
+   FEISHU_WEBHOOK_SECRET="若开启签名校验则填密钥" \
+   GIT_BRANCH="dev/tw_dev" \
+   NOTIFY_USERS="alice@company.com" \
+   ./scripts/watch_error_log.sh /path/to/gamesvr.log
+   ```
+3. 内网机器人通过飞书 WebSocket 长连接实时收到该消息，自动按 `[branch=dev/tw_dev]` 查阅内网 Git 分支源码并回复诊断卡片到群里，同时把诊断结果额外推送给 `[notify=...]` 指定的负责人。
+
 ---
 
 ## 四、环境变量覆盖（推荐生产使用）

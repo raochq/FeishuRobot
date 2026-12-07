@@ -18,16 +18,30 @@ import (
 	"feishu-alert-bot/internal/model"
 )
 
+type sentCardRecord struct {
+	idType   string
+	id       string
+	cardJSON string
+}
+
 type mockMessenger struct {
 	mu           sync.Mutex
 	replies      []recordedMsg
 	patches      []recordedMsg
+	sentCards    []sentCardRecord
 	patchErr     error
 	nextReplyID  int
 	chatNames    map[string]string
 	userNames    map[string]string
 	messagesByID map[string]string
 	latestByChat map[string]string
+}
+
+func (m *mockMessenger) SendCard(_ context.Context, receiveIDType, receiveID, cardJSON string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sentCards = append(m.sentCards, sentCardRecord{idType: receiveIDType, id: receiveID, cardJSON: cardJSON})
+	return "om_sent_" + receiveID, nil
 }
 
 func (m *mockMessenger) GetMessageText(_ context.Context, messageID string) (string, error) {
@@ -584,5 +598,61 @@ func TestPipeline_MentionOnlyPureAtAndQuotedReply(t *testing.T) {
 	}
 	if !foundNotice {
 		t.Fatalf("scene 4 expected friendly notice card when no recent message exists")
+	}
+}
+
+func TestPipeline_InlineBranchAndNotifyTags(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Groups["oc_relay_group"] = config.GroupConfig{
+		Name:        "云端日志中转告警群",
+		GitBranch:   "main",
+		TriggerMode: config.TriggerModeAuto,
+	}
+
+	flt, _ := filter.NewEngine(cfg.Filter, "ou_bot_self")
+	dd := dedup.NewDeduplicator(cfg.Dedup)
+	defer dd.Close()
+
+	msgr := &mockMessenger{}
+	analyzer := &mockAnalyzer{}
+
+	p := New(Options{
+		PipelineCfg: config.PipelineConfig{WorkerCount: 1, QueueSize: 8, TaskTimeout: 5 * time.Second},
+		FeishuCfg:   cfg.Feishu,
+		BotOpenID:   "ou_bot_self",
+		Resolver:    cfg,
+		Filter:      flt,
+		Dedup:       dd,
+		Analyzer:    analyzer,
+		Messenger:   msgr,
+	})
+	p.Start(context.Background())
+
+	// 模拟云主机经飞书自定义机器人发进群的告警（携带 [branch=dev/tw_dev] 与 [notify=...]）
+	p.Submit(&model.IncomingMessage{
+		MessageID:  "om_relay_1",
+		ChatID:     "oc_relay_group",
+		ChatType:   "group",
+		SenderType: "app",
+		SenderID:   "ou_custom_webhook_bot",
+		PlainText:  "[告警] [branch=dev/tw_dev] [notify=oc_relay_group,alice@example.com] pb.MessageErrorNoti ErrCode=-1088",
+	})
+
+	if err := p.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	// 1. 本次分析应临时使用 dev/tw_dev，但群长期默认配置仍为 main
+	if len(analyzer.branches) != 1 || analyzer.branches[0] != "dev/tw_dev" {
+		t.Fatalf("expected inline branch dev/tw_dev used, got %v", analyzer.branches)
+	}
+	resolved, _ := cfg.ResolveGroup("oc_relay_group", "group")
+	if resolved.GitBranch != "main" {
+		t.Fatalf("expected group default branch main unchanged, got %q", resolved.GitBranch)
+	}
+
+	// 2. 应跳过当前群 oc_relay_group 避免重复，并向 alice@example.com 额外推送诊断卡片
+	if len(msgr.sentCards) != 1 || msgr.sentCards[0].idType != "email" || msgr.sentCards[0].id != "alice@example.com" {
+		t.Fatalf("expected 1 extra notification to alice@example.com, got %+v", msgr.sentCards)
 	}
 }

@@ -231,12 +231,24 @@ func (p *Pipeline) handleMessage(rootCtx context.Context, workerID int, msg *mod
 		return
 	}
 
+	// 3.5 解析消息内嵌标签 [branch=xxx] / [notify=id1,id2]（适用于飞书自定义机器人中转场景，仅作用于本次诊断）
+	inlineMeta := feishu.ExtractInlineMeta(effectiveMsg.PlainText)
+	effectiveGroup := group
+	if inlineMeta.Branch != "" {
+		effectiveGroup.GitBranch = inlineMeta.Branch
+		p.logger.Info("检测到消息内嵌分支标签，本次诊断临时使用指定分支",
+			"chat_id", effectiveMsg.ChatID,
+			"default_branch", group.GitBranch,
+			"inline_branch", inlineMeta.Branch,
+		)
+	}
+
 	// 4. 群+分支维度告警风暴抑制去重
-	if p.opts.Dedup != nil && !p.opts.Dedup.AllowAlert(effectiveMsg.ChatID, group.GitBranch, effectiveMsg.PlainText, effectiveMsg.IsMentioned) {
+	if p.opts.Dedup != nil && !p.opts.Dedup.AllowAlert(effectiveMsg.ChatID, effectiveGroup.GitBranch, effectiveMsg.PlainText, effectiveMsg.IsMentioned) {
 		p.logger.Info("告警命中时间窗口去重，跳过重复 AI 分析",
 			"chat_id", effectiveMsg.ChatID,
-			"group", group.Name,
-			"branch", group.GitBranch,
+			"group", effectiveGroup.Name,
+			"branch", effectiveGroup.GitBranch,
 			"message_id", effectiveMsg.MessageID,
 		)
 		return
@@ -245,15 +257,15 @@ func (p *Pipeline) handleMessage(rootCtx context.Context, workerID int, msg *mod
 	p.logger.Info("开始执行 AI 告警诊断",
 		"worker", workerID,
 		"chat_id", effectiveMsg.ChatID,
-		"group", group.Name,
-		"branch", group.GitBranch,
+		"group", effectiveGroup.Name,
+		"branch", effectiveGroup.GitBranch,
 		"message_id", effectiveMsg.MessageID,
 	)
 
 	// 5. 可选：先引用回复「正在分析中」占位卡片
 	var replyMsgID string
 	if p.opts.FeishuCfg.SendAnalyzing {
-		if cardJSON, err := feishu.BuildAnalyzingCard(group); err == nil {
+		if cardJSON, err := feishu.BuildAnalyzingCard(effectiveGroup); err == nil {
 			if id, err := p.opts.Messenger.ReplyCard(taskCtx, effectiveMsg.MessageID, cardJSON, p.opts.FeishuCfg.ReplyInThread); err != nil {
 				p.logger.Warn("发送分析中占位卡片失败，将在分析完成后直接回复", "message_id", effectiveMsg.MessageID, "err", err)
 			} else {
@@ -268,15 +280,15 @@ func (p *Pipeline) handleMessage(rootCtx context.Context, workerID int, msg *mod
 		commitShortSHA   string
 		preloadedContext string
 	)
-	if group.HasGitSource() && p.opts.CodeProvider != nil {
-		reader, err := p.opts.CodeProvider.ForGroup(taskCtx, group)
+	if effectiveGroup.HasGitSource() && p.opts.CodeProvider != nil {
+		reader, err := p.opts.CodeProvider.ForGroup(taskCtx, effectiveGroup)
 		if err != nil {
 			p.logger.Warn("加载群对应 Git 分支失败，将降级为纯文本告警分析",
 				"chat_id", effectiveMsg.ChatID,
-				"branch", group.GitBranch,
+				"branch", effectiveGroup.GitBranch,
 				"err", err,
 			)
-			preloadedContext = fmt.Sprintf("注意：本次未能读取 Git 分支 %q（原因：%s），请仅基于告警原文进行分析。", group.GitBranch, err.Error())
+			preloadedContext = fmt.Sprintf("注意：本次未能读取 Git 分支 %q（原因：%s），请仅基于告警原文进行分析。", effectiveGroup.GitBranch, err.Error())
 		} else {
 			codeTools = reader
 			if commit, err := reader.LatestCommit(taskCtx); err == nil && commit != nil {
@@ -289,7 +301,7 @@ func (p *Pipeline) handleMessage(rootCtx context.Context, workerID int, msg *mod
 	// 7. 调用 AI 执行告警诊断（含 Tool Calling 代码定位）
 	result, analyzeErr := p.opts.Analyzer.Analyze(taskCtx, &ai.AnalyzeRequest{
 		Message:          effectiveMsg,
-		Group:            group,
+		Group:            effectiveGroup,
 		CommitShortSHA:   commitShortSHA,
 		PreloadedContext: preloadedContext,
 		Tools:            codeTools,
@@ -299,13 +311,13 @@ func (p *Pipeline) handleMessage(rootCtx context.Context, workerID int, msg *mod
 	var finalCard string
 	var buildErr error
 	if analyzeErr != nil {
-		p.logger.Error("AI 告警诊断失败", "chat_id", msg.ChatID, "branch", group.GitBranch, "err", analyzeErr)
-		finalCard, buildErr = feishu.BuildErrorCard(group, analyzeErr.Error())
+		p.logger.Error("AI 告警诊断失败", "chat_id", effectiveMsg.ChatID, "branch", effectiveGroup.GitBranch, "err", analyzeErr)
+		finalCard, buildErr = feishu.BuildErrorCard(effectiveGroup, analyzeErr.Error())
 	} else {
 		p.logger.Info("AI 告警诊断完成",
-			"chat_id", msg.ChatID,
-			"group", group.Name,
-			"branch", group.GitBranch,
+			"chat_id", effectiveMsg.ChatID,
+			"group", effectiveGroup.Name,
+			"branch", effectiveGroup.GitBranch,
 			"severity", result.Severity,
 			"tool_calls", result.ToolCallsCount,
 			"duration", result.Duration,
@@ -318,6 +330,11 @@ func (p *Pipeline) handleMessage(rootCtx context.Context, workerID int, msg *mod
 	}
 
 	p.deliverCard(taskCtx, msg.MessageID, replyMsgID, finalCard)
+
+	// 9. 若消息携带 [notify=...] 标签且诊断成功，同步将带原文摘要的诊断卡片推送给指定负责人或群
+	if analyzeErr == nil && len(inlineMeta.NotifyTargets) > 0 {
+		p.pushInlineNotifications(taskCtx, msg.ChatID, effectiveMsg.PlainText, result, inlineMeta.NotifyTargets)
+	}
 }
 
 func (p *Pipeline) handleHelpCommand(ctx context.Context, msg *model.IncomingMessage, group model.GroupContext) {
@@ -551,6 +568,29 @@ func (p *Pipeline) deliverCard(ctx context.Context, parentMsgID, placeholderMsgI
 	}
 	if _, err := p.opts.Messenger.ReplyCard(ctx, parentMsgID, cardJSON, p.opts.FeishuCfg.ReplyInThread); err != nil {
 		p.logger.Error("回复飞书诊断卡片失败", "parent_msg_id", parentMsgID, "err", err)
+	}
+}
+
+func (p *Pipeline) pushInlineNotifications(ctx context.Context, currentChatID, alertText string, res *model.DiagnosisResult, targets []string) {
+	sender, ok := p.opts.Messenger.(feishu.CardSender)
+	if !ok || sender == nil {
+		return
+	}
+	cardJSON, err := feishu.BuildWebhookDiagnosisCard(res, "群告警中转", alertText)
+	if err != nil {
+		p.logger.Warn("构建中转通知卡片失败", "err", err)
+		return
+	}
+	for _, targetID := range targets {
+		if targetID == "" || targetID == currentChatID {
+			continue
+		}
+		idType := feishu.InferReceiveIDType(targetID, "")
+		if _, err := sender.SendCard(ctx, idType, targetID, cardJSON); err != nil {
+			p.logger.Warn("中转通知推送飞书失败", "receive_id_type", idType, "receive_id", targetID, "err", err)
+		} else {
+			p.logger.Info("已按内嵌 [notify] 标签推送诊断卡片", "receive_id_type", idType, "receive_id", targetID)
+		}
 	}
 }
 
