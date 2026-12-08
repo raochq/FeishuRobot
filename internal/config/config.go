@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -485,9 +486,7 @@ func (c *Config) UpdateChatConfig(chatID string, updates map[string]string) erro
 
 	_, hasRepo := updates["git_repo_url"]
 	_, hasLocal := updates["git_local_path"]
-	for k, v := range updates {
-		ov[k] = v
-	}
+	maps.Copy(ov, updates)
 	// 单独切换远端仓库 URL 时自动清除旧本地路径覆盖，反之亦然
 	if hasRepo && updates["git_repo_url"] != "" && !hasLocal {
 		ov["git_local_path"] = ""

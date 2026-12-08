@@ -374,9 +374,7 @@ func (s *Server) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 
 	// 异步模式：立即返回 202，后台执行诊断并推送飞书通知
 	if req.Async {
-		s.bgWg.Add(1)
-		go func() {
-			defer s.bgWg.Done()
+		s.bgWg.Go(func() {
 			timeout := s.diagnoseTimeout()
 			bgCtx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
@@ -384,7 +382,7 @@ func (s *Server) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 			if resp.Error != "" {
 				s.logger.Error("异步 Webhook 诊断失败", "request_id", reqID, "branch", req.Branch, "err", resp.Error)
 			}
-		}()
+		})
 		writeJSON(w, http.StatusAccepted, DiagnoseResponse{
 			RequestID: reqID,
 			Status:    "accepted",

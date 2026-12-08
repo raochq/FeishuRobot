@@ -1,6 +1,6 @@
 module feishu-alert-bot
 
-go 1.27.4
+go 1.26.0
 
 require (
 	github.com/larksuite/oapi-sdk-go/v3 v3.14.0

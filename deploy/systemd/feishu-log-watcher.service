@@ -1,0 +1,21 @@
+[Unit]
+Description=Feishu Multi-File Game Log Error Watcher Service
+After=network-online.target feishu-alert-bot.service
+Wants=network-online.target feishu-alert-bot.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/feishu-alert-bot
+EnvironmentFile=-/opt/feishu-alert-bot/.env
+ExecStart=/opt/feishu-alert-bot/bin/feishu-log-watcher -config /opt/feishu-alert-bot/logwatcher.yaml
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+LimitNOFILE=65535
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=feishu-log-watcher
+
+[Install]
+WantedBy=multi-user.target

@@ -154,7 +154,43 @@ curl -X POST "http://127.0.0.1:8088/api/v1/webhook/diagnose" \
 
 ---
 
-## 五、本地开发与 Docker 部署
+## 五、Go 多文件日志监控器与 Systemd / Makefile 部署
+
+### 1. Go 多文件日志监控器（替代旧 Bash 脚本）
+项目内置独立可执行程序 `cmd/logwatcher`（编译产物 `feishu-log-watcher`），支持单进程并发监控多个日志目录/前缀：
+- **按前缀自动追踪最新日志**：例如配置 `path: "/data/logs/twstable/gamesvr.log."`，自动按修改时间+文件名锁定 `gamesvr.log.20261207-19`（跳过 `.gz`/`.tmp`），整点切出 `-20` 后自动从第 1 行无缝接管不漏行，且兼容 `rsync` 替换与超长日志行。
+- **错误码过滤**：直接在 `logwatcher.yaml` 中配置 `blacklist` 或 `whitelist`；无论哪种模式，**`0`、`-32768`、`-65535` 永久忽略不处理**。
+- **双模式推送**：支持内网直连 `:8088/api/v1/webhook/diagnose`（`bot` 模式）与飞书自定义机器人中转（`feishu` 模式，内置官方 HMAC-SHA256 加签）。
+
+本地试运行回放测试：
+```bash
+cp configs/logwatcher.example.yaml logwatcher.yaml
+go run ./cmd/logwatcher -config logwatcher.yaml -replay -dry-run
+```
+
+### 2. Makefile 构建与 Linux Systemd 一键部署
+项目根目录提供 [Makefile](file:///e:/arao/feishuRobt/Makefile) 与 [deploy/systemd/](file:///e:/arao/feishuRobt/deploy/systemd/feishu-log-watcher.service) 服务模板：
+
+```bash
+# 查看所有 Makefile 命令
+make help
+
+# 在开发机交叉编译 Linux amd64 双二进制并打包（产出 dist/feishu-alert-bot-linux-amd64.tar.gz）
+make package
+
+# 上传压缩包到内网 Linux 服务器解压后一键安装（默认安装到 /opt/feishu-alert-bot，可自定义 INSTALL_DIR / SERVICE_USER）
+sudo make install INSTALL_DIR=/opt/feishu-alert-bot SERVICE_USER=root
+
+# 编辑填入真实密钥与日志前缀配置后，启用并启动两个 systemd 服务
+sudo make enable-all
+
+# 查看服务状态与实时日志
+make status
+make logs-bot
+make logs-watcher
+```
+
+### 3. 本地开发测试与 Docker 部署
 
 ### 运行单元测试与编译
 ```powershell
