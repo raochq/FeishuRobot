@@ -128,7 +128,7 @@ func (m *Manager) ListBranches(ctx context.Context, group model.GroupContext) ([
 		branches = append(branches, name)
 	}
 
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		ref := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(ref, "refs/heads/"):

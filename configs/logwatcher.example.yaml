@@ -1,0 +1,68 @@
+# Go 多文件游戏日志监控器示例配置（feishu-log-watcher）
+# 支持单进程同时监控多个日志目录/前缀，自动整点切换最新文件、清理 ANSI 颜色码并推送至 AI 诊断服务。
+
+defaults:
+  # 推送地址：
+  # - 内网直连本应用：http://127.0.0.1:8088/api/v1/webhook/diagnose
+  # - 云主机经飞书自定义机器人中转：https://open.feishu.cn/open-apis/bot/v2/hook/xxxx
+  webhook_url: "http://127.0.0.1:8088/api/v1/webhook/diagnose"
+  webhook_type: "auto"           # auto(按 URL 自动识别) / bot / feishu
+  webhook_token: ""              # 可选：直连本应用且启用 web.auth_token 时填写（也支持环境变量 WEBHOOK_TOKEN）
+  feishu_webhook_secret: ""      # 可选：feishu 模式开启“签名校验”时的密钥（也支持环境变量 FEISHU_WEBHOOK_SECRET）
+
+  lookback_lines: 10             # 命中错误行后，最多往前查找最近 Dump Recv 的行数
+  rotate_check_interval: 5s      # 前缀模式下每隔多久扫描一次是否生成了新小时日志文件
+  poll_interval: 700ms           # 增量追尾轮询间隔
+  cooldown_seconds: 180          # 同目标 + ErrCode + 请求消息名冷却秒数（防高频刷屏，0=关闭冷却）
+  async: true                    # 仅 bot 模式：true=异步(202 立即返回不阻塞监控)；false=同步等待诊断完成
+  http_timeout: 15s
+  source: "log-watcher"
+
+  # 错误码过滤配置（直接在配置文件中维护，不从环境变量读取）：
+  # 注意：无论 blacklist 还是 whitelist 模式，0、-32768、-65535 永远不处理！
+  filter_mode: "blacklist"       # blacklist（黑名单忽略）或 whitelist（白名单仅报警）
+  blacklist:
+    - -214
+    - -215
+    - -1018
+  whitelist:
+    - -2
+    - -3
+
+  # 默认通知的飞书用户与群（支持邮箱 / open_id / user_id / chat_id）
+  notify_users:
+    - "example@papegames.net"
+  notify_chats: []
+
+# 多目标并发监控列表（每个目标跑在独立协程中，未填写的字段自动继承上方 defaults）
+targets:
+  - name: "twstable-gamesvr"
+    enabled: true
+    # 无软链，直接写前缀：自动追踪 gamesvr.log.20261207-19 等最新文件，整点切出 -20 后自动从第 1 行无缝接管
+    path: "/data/logs/twstable/gamesvr.log"
+    prefix_mode: "auto"          # auto / true / false
+    git_branch: "stable/tw_stable"
+    environment: "twstable"
+    service: "gamesvr"
+    # 可按需为单个目标单独覆盖通知人、群或黑白名单：
+    # notify_users:
+    #   - "alice@papegames.net"
+    # notify_chats:
+    #   - "oc_xxxxxxxxxxxxxxxx"
+    # filter_mode: "whitelist"
+    # whitelist:
+    #   - -2
+    #   - -3
+    #   - -1088
+
+  - name: "twdev-gamesvr"
+    enabled: false               # 示例第二目标，按需改为 true 并修改路径与分支
+    path: "/data/logs/twdev/gamesvr.log"
+    prefix_mode: "auto"
+    git_branch: "dev/tw_dev"
+    environment: "twdev"
+    service: "gamesvr"
+
+log:
+  level: "info"                  # debug / info / warn / error
+  format: "text"                 # text / json

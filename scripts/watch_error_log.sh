@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# 注意：本脚本已提供更稳定、支持多文件并发监控的 Go 实现（cmd/logwatcher / feishu-log-watcher），
+#       生产环境推荐使用 configs/logwatcher.example.yaml + systemd 服务运行，本脚本保留作轻量参考。
 # 实时监控游戏服日志中的 pb.MessageErrorNoti 异常错误码，
 # 向前最多查找 10 行定位最近一条 Dump Recv 并截取到当前行，推送至飞书 AI 诊断 Webhook 接口。
 #

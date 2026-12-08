@@ -1,0 +1,22 @@
+[Unit]
+Description=Feishu Alert AI Diagnosis Bot Service
+Documentation=https://open.feishu.cn/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/feishu-alert-bot
+EnvironmentFile=-/opt/feishu-alert-bot/.env
+ExecStart=/opt/feishu-alert-bot/bin/feishu-alert-bot -config /opt/feishu-alert-bot/config.yaml
+Restart=always
+RestartSec=5
+TimeoutStopSec=25
+LimitNOFILE=65535
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=feishu-alert-bot
+
+[Install]
+WantedBy=multi-user.target

@@ -94,7 +94,7 @@ func buildDiagnosisCardWithOrigin(res *model.DiagnosisResult, source, alertMessa
 
 	// 主动推送场景下没有被引用的原消息，在顶部附带一段精简的告警原文摘要便于收件人理解背景
 	if alertPreview := strings.TrimSpace(alertMessage); alertPreview != "" {
-		elements = append(elements, markdownElem("**📨 原始问题消息**\n```\n"+truncateForCard(alertPreview, 600)+"\n```"), hrElem())
+		elements = append(elements, markdownElem("**📨 原始问题消息**\n```\n"+truncateForCard(alertPreview, 2000)+"\n```"), hrElem())
 	}
 
 	// 若为非 JSON 降级内容，直接渲染 Markdown
@@ -367,7 +367,7 @@ func BuildNoticeCard(title, body string) (string, error) {
 // BuildErrorCard 构建诊断失败提示卡片。
 func BuildErrorCard(group model.GroupContext, errMsg string) (string, error) {
 	scope := formatGroupScope(group)
-	body := fmt.Sprintf("抱歉，本次 AI 告警分析未能完成。\n\n**上下文**：%s\n**错误详情**：`%s`\n\n请检查大模型配置、网络连通性或稍后重新 `@机器人` 重试。", scope, truncateForCard(errMsg, 600))
+	body := fmt.Sprintf("抱歉，本次 AI 告警分析未能完成。\n\n**上下文**：%s\n**错误详情**：`%s`\n\n请检查大模型配置、网络连通性或稍后重新 `@机器人` 重试。", scope, truncateForCard(errMsg, 1000))
 	card := cardPayload{
 		Config: cardConfig{WideScreenMode: true, UpdateMulti: true},
 		Header: cardHeader{
